@@ -65,6 +65,44 @@ class GeoIpAccessServiceTest {
     }
 
     @Test
+    void decide_successFromConfiguredHead_isNotLoggedAsFallback() {
+        // 审查发现：之前拿「内置默认链头 geojs」去比，服主把 providers 改成 [ipwhois, geojs] 时，
+        // 主源 ipwhois 命中也会被误报成「主源失败，兜底源 ipwhois」。要以**配置链头**为准。
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 16, logger);
+        when(configs.ipWhitelist())
+                .thenReturn(new IpWhitelist(List.of("CN"), false, List.of("ipwhois", "geojs"), 2000L, 5));
+        stubLookup("1.2.3.4", CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("CN", "{}", "ipwhois")));
+
+        assertTrue(logged.decide("1.2.3.4").join().allowed());
+
+        String line = captorInfo(logger);
+        assertTrue(line.contains("（ipwhois，"), "链头命中不应被报成兜底: " + line);
+        assertFalse(line.contains("兜底源"), "链头命中不应出现「兜底源」: " + line);
+    }
+
+    @Test
+    void decide_successFromSecondProvider_logsConfiguredHeadAsFailedPrimary() {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 16, logger);
+        when(configs.ipWhitelist())
+                .thenReturn(new IpWhitelist(List.of("CN"), false, List.of("geojs", "countryis"), 2000L, 5));
+        stubLookup("1.2.3.4", CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("CN", "{}", "countryis")));
+
+        assertTrue(logged.decide("1.2.3.4").join().allowed());
+
+        String line = captorInfo(logger);
+        assertTrue(line.contains("主源 geojs 失败，兜底源 countryis"), "应标明真实的主源名: " + line);
+    }
+
+    /** 取日志里那行 {@code [geoip] …}（成功观测）。 */
+    private static String captorInfo(java.util.logging.Logger logger) {
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).info(captor.capture());
+        return captor.getValue();
+    }
+
+    @Test
     void decide_failureCacheDisabled_requeriesEveryLogin() {
         // failure_cache_seconds=0 → 回到「每次都问」的旧行为（排查上游时用）
         when(configs.ipWhitelist())

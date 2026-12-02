@@ -60,8 +60,8 @@ IP地址解析查询失败，已拒绝（fail-close）: 玩家名(1.2.3.4)
 ```
 
 ### 判定
-- 插件多源兜底（默认 `countryis → geojs`）**全部失败**才走到这里；
-  日志里先看 `[geoip] … 解析失败（按 fail-close 拒绝）: countryis: …; geojs: …` 的逐条原因。
+- 插件多源兜底（默认 `geojs → countryis`）**全部失败**才走到这里；
+  日志里先看 `[geoip] … 解析失败（按 fail-close 拒绝）: geojs: …; countryis: …` 的逐条原因。
 - `HttpTimeoutException` / `ConnectException` / `UnknownHostException` → 机房出海不稳（**网络问题**）。
 - `HTTP 429` → 被限流；`空国家码` → 该 IP 段第三方库无数据。
 

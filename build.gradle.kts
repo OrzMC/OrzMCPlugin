@@ -83,7 +83,7 @@ configurations.getByName("integrationTestRuntimeOnly").extendsFrom(
 )
 
 dependencies {
-    add("integrationTestImplementation", "org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.120.0")
+    add("integrationTestImplementation", "org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.124.0")
 }
 
 // 项目编译时插件添加
@@ -96,7 +96,7 @@ plugins {
     id("io.papermc.hangar-publish-plugin") version "0.1.4"
     // Modrinth 自动发布：https://github.com/modrinth/minotaur
     id("com.modrinth.minotaur") version "2.10.0"
-    id("com.diffplug.spotless") version "8.11.0"
+    id("com.diffplug.spotless") version "8.12.0"
     // 测试重试：CI 机器负载抖动导致的偶发失败自动重跑（最多 2 次），避免「假红」阻断 PR。
     // 注意：重试是安全网不是修复手段——重跑才通过的用例仍须按 flaky 修复（见 docs/quality-testing-plan.md §4.2）
     id("org.gradle.test-retry") version "1.6.6"

@@ -5,9 +5,29 @@
 > **升级须知（1.0.31）**
 > - **需要服务端 Paper/Folia 26.3+**：`api-version` 与支持版本一起抬到 26.3。仍在 26.2 上的服务器
 >   **无法加载**本版插件（Paper 会拒载 `api-version` 高于自身的插件）——请先升服务端，或继续用 1.0.30。
-> - **无配置变更、无数据迁移**：`config-version` 不变，备份/地图/白名单等数据格式不变。
+> - **配置自动迁移（config-version 16 → 17）**：`geoip.per_provider_timeout_ms` 1200 → 2000、
+>   `geoip.failure_cache_seconds` 30 → 5、`geoip.providers` `[countryis, geojs]` → `[geojs, countryis]`
+>   （仅当磁盘值仍等于旧默认时自动翻，已自定义的保留），原文件先备份。
+> - **GeoIP 登录等待上限从 3s 抬到 5s**：仅影响「新 IP 首次登录」，国家码仍缓存 12h。不改配置即可生效。
 
 ### 🐛 修复
+- **GeoIP 解析不再把正常玩家踢掉**（地区限制开启的服务器）：线上日志坐实（`2026-12-01`）
+  `[geoip] … 解析失败（按 fail-close 拒绝）: countryis: TimeoutException; geojs: HttpConnectTimeoutException`，
+  根因是**单源超时从来没真正生效**：`per_provider_timeout_ms`（1200）只设了 JDK 的连接/请求超时，
+  真正卡住它的是 `AsyncHttp` 的看门狗（`1200 + max(1000, 10%) = 2200ms`）——主源一卡就吃掉 2.2s，
+  登录决策预算（3s − 400ms = 2600ms）只剩 **400ms** 给兜底源，连一次冷握手都不够，于是「多源兜底」
+  在最常见的「主源慢」形态下等于不存在。
+  - **默认链换成 `geojs → countryis`**：在生产主机容器内用插件同参数各打 40 次冷连接——
+    `geojs` 40/40（p50 614ms / p95 645ms）、`countryis` 40/40（p50 706ms / p95 735ms，且对
+    Cloudflare/Quad9 等 anycast 段直接返 404）、`ipwhois` 只有 36/40（4 次 connect timeout）→
+    把更快且不返 404 的 `geojs` 放到链头，`ipwhois` 继续不默认启用
+  - **单源硬上限**：每次尝试加 `orTimeout(单源超时 + 150ms)`，单源耗时真的是配置值；兜底源拿得到完整预算
+  - **预算重算**：决策窗 3s → 5s，单源默认 1200 → 2000ms（冷连接实测 0.7~1.0s，1.2s 没余量）
+  - **简易熔断**：同一源连续失败 2 次 → 1 分钟内排到链尾，不再每次登录先白等它一个完整预算
+  - **失败缓存 30s → 5s**：30s 内重连必然失败，观感就是「连续几次解析失败」
+  - **可观测**：成功也打 INFO（此前主源命中只打 FINE，两天日志里只有 2 行，成功率根本统计不出来）；
+    硬上限超时单独措辞（`timeout(Nms 单源硬上限：DNS 或连接建立卡死)`）
+  - **通知去重**：fail-close 拒绝只发一条 `geoip_unverifiable`，不再额外发 `exception_alert`（同一次失败报两遍）
 - **IM 空闲期不再「心跳静默超时」误重连**（issue #610）：
   - **判活口径**：WS 控制帧 ping/pong 现在计入入站活性（此前只算文本/二进制帧），空闲期不再被误判死亡；
   - **窗口可配**：新增 `im.yml → platforms.<qq|feishu|discord>.heartbeat_timeout_seconds`（秒，默认 0 = 自动
