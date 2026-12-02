@@ -173,13 +173,15 @@ geoip:
   #      建议先观察一段时间，抖动期可临时置 true（解析失败只告警、不踢人）。
   fail_open: false
   # 查询源顺序（多源兜底）：依次尝试，首个拿到国家码的胜出；单源超时/限流不再直接导致登录失败。
-  # 各源条款（2026-11 核对；均 HTTPS、无需 API key、无需付费）：
-  #   countryis = api.country.is —— 免费、允许商业使用、无配额（仅 10 req/s/IP 防滥用）、
-  #                               数据源 MaxMind GeoLite2 每日更新；开源，可 Docker 自托管后改成自己的域名
-  #   geojs     = get.geojs.io   —— 免费、官方标注无速率限制（"No rate limits (yet)"）
-  #   ipwhois   = ipwho.is       —— 免费额度有限、商业条款需自行确认 → 默认不启用
-  # 留空列表 = 使用默认链（countryis → geojs）。全部失败的处置由上面的 fail_open 决定。
-  providers: [countryis, geojs]
+  # 各源实测与条款（2026-12，生产主机容器内 40 次冷连接采样；均 HTTPS、无需 API key、无需付费）：
+  #   geojs     = get.geojs.io   —— 40/40 成功，冷连接 p50 614ms / p95 645ms；官方标注无速率限制 → 首选
+  #   countryis = api.country.is —— 40/40 成功，冷连接 p50 706ms / p95 735ms；明确允许商业使用、无配额，
+  #                               数据源 MaxMind GeoLite2，开源可 Docker 自托管；
+  #                               但 Cloudflare/Quad9 等 anycast 段会直接返 404（白吃一个预算槽）→ 次选
+  #   ipwhois   = ipwho.is       —— 实测 36/40（4 次 connect timeout ≈2s）+ 免费额度有限 → 默认不启用
+  # 留空列表 = 使用默认链（geojs → countryis）。全部失败的处置由上面的 fail_open 决定。
+  # 想要「商业条款最明确 / 可自托管」优先时，改成 [countryis, geojs]。
+  providers: [geojs, countryis]
   # 单个查询源的单次超时（毫秒）：实测一次冷连接（低频登录必然冷）凭 DNS+TCP+TLS+响应 要 0.7~1.0s，
   # 1.2s 没有余量（2026-12 线上：主源超时后兜底源只剩 400ms → 必然 connect timeout → 玩家被踢）。
   # 登录决策窗 5s；取值上限 2500（再大就没给兜底源留时间了）。

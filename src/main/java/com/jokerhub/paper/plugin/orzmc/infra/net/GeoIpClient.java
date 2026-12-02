@@ -44,18 +44,23 @@ import java.util.concurrent.TimeUnit;
 public final class GeoIpClient {
 
     /**
-     * 默认 provider 链：**先选免费额度最宽松、条款最明确的那家**，再退到备选。
+     * 默认 provider 链：**按 2026-12 线上实测排序**（在生产主机容器内用插件同参数 40 次<b>冷连接</b>采样，
+     * 同一出口、同一时刻）。
      *
-     * <ul>
-     *   <li>{@code country.is}：免费且<b>明确允许商业使用</b>、<b>无配额</b>（仅基础设施 10 req/s/IP 防滥用）、
-     *       数据源 MaxMind GeoLite2 每日更新、不记录请求，且<b>开源可 Docker 自托管</b>——首选；</li>
-     *   <li>{@code geojs}：免费、官方标注<b>无速率限制</b>（"No rate limits (yet)"，即保留将来加限制的权利）。</li>
-     * </ul>
+     * <table>
+     *   <tr><th>源</th><th>成功率</th><th>冷连接 p50 / p95 / max</th><th>备注</th></tr>
+     *   <tr><td>{@code geojs}</td><td>40/40</td><td>614 / 645 / 1003 ms</td><td>官方标注无速率限制——<b>首选</b></td></tr>
+     *   <tr><td>{@code countryis}</td><td>40/40</td><td>706 / 735 / 1040 ms</td><td>明确允许商业使用、无配额、可自托管；但
+     *       Cloudflare/Quad9 等 anycast 段会直接返 <b>404</b>（白吃一个预算槽）→ 次选</td></tr>
+     *   <tr><td>{@code ipwhois}</td><td>36/40</td><td>757 / 1290 / 1328 ms</td><td>实测 4 次
+     *       {@code HttpConnectTimeoutException}（≈2s 打满），且免费额度有限 → <b>不进默认链</b></td></tr>
+     * </table>
      *
-     * <p>{@code ipwho.is} 免费额度有限、商业条款需自查，故<b>不进默认链</b>；仅在 {@code geoip.providers}
-     * 显式启用时参与兜底。</p>
+     * <p>两家成功率一样时，把<b>延迟更低且不会返 404</b> 的放前面：主源命中率高了，冷连接总耗时
+     * 和失败面都小。需要 {@code country.is} 的商业条款/自托管能力时，在 {@code geoip.providers}
+     * 里写成 {@code [countryis, geojs]} 即可。</p>
      */
-    public static final List<Provider> DEFAULT_PROVIDERS = List.of(Provider.COUNTRY_IS, Provider.GEOJS);
+    public static final List<Provider> DEFAULT_PROVIDERS = List.of(Provider.GEOJS, Provider.COUNTRY_IS);
 
     /**
      * 单 provider 默认超时。

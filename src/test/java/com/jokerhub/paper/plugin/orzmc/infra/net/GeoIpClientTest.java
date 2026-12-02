@@ -40,21 +40,22 @@ class GeoIpClientTest {
     }
 
     @Test
-    void defaultChain_prefersCountryIs_thenGeojs() {
-        // 默认链顺序 = 免费条款最宽松者优先（country.is：无配额 + 允许商业使用 + 可自托管），
-        // ipwho.is 免费额度有限，不进默认链
+    void defaultChain_prefersGeojs_thenCountryIs() {
+        // 默认链顺序 = 2026-12 线上实测（40 次冷连接）：geojs 与 countryis 都 40/40，但 geojs 延迟更低
+        // （p50 614 vs 706ms）且不像 country.is 会对 Cloudflare/Quad9 anycast 段返 404；
+        // ipwho.is 实测 36/40（4 次 connect timeout）+ 免费额度有限，不进默认链
         assertEquals(
-                List.of(GeoIpClient.Provider.COUNTRY_IS, GeoIpClient.Provider.GEOJS), GeoIpClient.DEFAULT_PROVIDERS);
+                List.of(GeoIpClient.Provider.GEOJS, GeoIpClient.Provider.COUNTRY_IS), GeoIpClient.DEFAULT_PROVIDERS);
     }
 
     @Test
     void lookup_primarySuccessParsesCountryCodeAndNormalizesCase() throws Exception {
         // 先构造响应再进入静态桩（在 when(...) 里再 mock 会触发 UnfinishedStubbing）
-        CompletableFuture<HttpResponse<String>> primary = respond(200, "{\"ip\":\"1.2.3.4\",\"country\":\"cn\"}");
+        CompletableFuture<HttpResponse<String>> primary = respond(200, "{\"ip\":\"1.2.3.4\",\"country_code\":\"cn\"}");
         try (MockedStatic<AsyncHttp> asyncHttp = mockStatic(AsyncHttp.class)) {
             asyncHttp
                     .when(() -> AsyncHttp.get(
-                            startsWith("https://api.country.is/1.2.3.4"),
+                            startsWith("https://get.geojs.io/v1/ip/geo/1.2.3.4"),
                             anyMap(),
                             any(Duration.class),
                             any(Duration.class),
@@ -64,10 +65,10 @@ class GeoIpClientTest {
             GeoIpClient.GeoIpResult result = client.lookup("1.2.3.4").join();
 
             assertEquals("CN", result.countryCode(), "国家码应归一化为大写");
-            assertEquals("countryis", result.provider());
+            assertEquals("geojs", result.provider());
             // 单源超时默认 2s（冷连接实测 0.7~1.0s；决策窗 5s 内要能切下一家）
             asyncHttp.verify(() -> AsyncHttp.get(
-                    startsWith("https://api.country.is/1.2.3.4"),
+                    startsWith("https://get.geojs.io/v1/ip/geo/1.2.3.4"),
                     anyMap(),
                     eq(Duration.ofMillis(2000)),
                     eq(Duration.ofMillis(2000)),
