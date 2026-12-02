@@ -2,14 +2,19 @@
 
 ## [Unreleased]
 
+## [1.0.31] - 2026-12-02
+
 > **升级须知（1.0.31）**
 > - **需要服务端 Paper/Folia 26.3+**：`api-version` 与支持版本一起抬到 26.3。仍在 26.2 上的服务器
 >   **无法加载**本版插件（Paper 会拒载 `api-version` 高于自身的插件）——请先升服务端，或继续用 1.0.30。
-> - **配置自动迁移（config-version 16 → 17 → 18）**：
+> - **配置自动迁移（`config-version` 16 → 17 → 18，插件启动时自动完成，原文件先备份）**：
 >   v17：`geoip.per_provider_timeout_ms` 1200 → 2000、`geoip.failure_cache_seconds` 30 → 5、
->   `geoip.providers` `[countryis, geojs]` → `[geojs, countryis]`（仅当磁盘值仍等于旧默认时自动翻）；
->   v18：新增 `geoip.history_days`（默认 30，0 = 关闭历史兜底）。原文件先备份。
-> - **GeoIP 登录等待上限从 3s 抬到 5s**：仅影响「新 IP 首次登录」，国家码仍缓存 12h。不改配置即可生效。
+>   `geoip.providers` `[countryis, geojs]` → `[geojs, countryis]`（**仅当磁盘值仍等于旧默认**才翻，自己改过的保留）；
+>   v18：新增 `geoip.history_days`（默认 30 天，0 = 关闭历史兜底）。
+> - **GeoIP 登录等待上限 3s → 5s**：只影响「新 IP 首次登录」（国家码仍缓存 12h），不改配置即生效。
+> - **新增数据文件 `plugins/OrzMC/geoip-history.json`**：解析失败时兜底用的「每个 IP 上次成功解析到的国家码」，
+>   自动生成、重启不清空；不需要时把 `geoip.history_days` 设为 `0` 即可（文件留着也无害）。
+> - **无数据库、无世界/备份格式变更**；`geoip` 之外没有配置语义变化。
 
 ### 🐛 修复
 - **一次几秒的网络抖动不再把老玩家踢掉**（线上验收 `2026-12-02`）：
