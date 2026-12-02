@@ -112,4 +112,60 @@ class GeoIpHistoryTest {
                 GeoIpHistory.describeAge(
                         new GeoIpHistory.Entry("CN", now - Duration.ofDays(2).toMillis())));
     }
+
+    @Test
+    void load_ignoresMalformedEntries(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("geoip-history.json");
+        Files.writeString(
+                file,
+                "{\"version\":1,\"entries\":{"
+                        + "\"1.1.1.1\":{\"at\":1},"
+                        + "\"2.2.2.2\":{\"cc\":\"CN\"},"
+                        + "\"3.3.3.3\":{\"cc\":\"CN\",\"at\":0},"
+                        + "\"4.4.4.4\":\"not-an-object\","
+                        + "\"5.5.5.5\":{\"cc\":\"CN\",\"at\":"
+                        + System.currentTimeMillis() + "}}}");
+
+        GeoIpHistory history = GeoIpHistory.open(file, null);
+
+        assertEquals(1, history.size(), "只有合法条目应被载入");
+        assertEquals("CN", history.get("5.5.5.5", Duration.ofDays(30)).countryCode());
+    }
+
+    @Test
+    void load_missingEntriesNode_isTreatedAsEmpty(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("geoip-history.json");
+        Files.writeString(file, "{\"version\":1}");
+        assertEquals(0, GeoIpHistory.open(file, null).size());
+    }
+
+    @Test
+    void open_nonexistentFile_keepsWorking(@TempDir Path dir) {
+        GeoIpHistory history = GeoIpHistory.open(dir.resolve("nope/geoip-history.json"), null);
+        assertTrue(history.persistent());
+        assertEquals(0, history.size());
+        history.record("1.2.3.4", "CN");
+        assertNotNull(history.get("1.2.3.4", Duration.ofDays(1)), "首次写入应自动建目录");
+    }
+
+    @Test
+    void record_overCapacity_trimOldest() {
+        GeoIpHistory history = GeoIpHistory.inMemory(); // 内存态：不写盘，插入 8000+ 条也很快
+        int total = GeoIpHistory.MAX_ENTRIES + 200;
+        for (int i = 0; i < total; i++) {
+            history.record("10.0." + (i / 256) + "." + (i % 256), "CN");
+        }
+        assertTrue(history.size() <= GeoIpHistory.MAX_ENTRIES, "超过上限应丢最旧，实际 " + history.size());
+        assertNotNull(
+                history.get("10.0." + ((total - 1) / 256) + "." + ((total - 1) % 256), Duration.ofDays(1)), "最新的那条应保留");
+    }
+
+    @Test
+    void snapshot_containsCountryAndAge() {
+        GeoIpHistory history = GeoIpHistory.inMemory();
+        history.record("1.2.3.4", "CN");
+        assertTrue(
+                history.snapshot().get("1.2.3.4").startsWith("CN@"),
+                history.snapshot().toString());
+    }
 }

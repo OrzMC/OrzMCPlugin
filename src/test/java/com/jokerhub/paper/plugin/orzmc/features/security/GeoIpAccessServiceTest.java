@@ -431,4 +431,60 @@ class GeoIpAccessServiceTest {
         verify(logger, atLeastOnce()).warning(captor.capture());
         return String.join(" | ", captor.getAllValues());
     }
+
+    // ---- 启动预热 ----
+
+    @Test
+    void warmUp_allowListEmpty_skipsLookup() {
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of()));
+        service.warmUp();
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void warmUp_success_logsInfo() throws Exception {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 64, logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("8.8.8.8", CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("US", "{}", "geojs")));
+
+        logged.warmUp();
+        Thread.sleep(50);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).info(captor.capture());
+        assertTrue(captor.getValue().contains("预热成功"), captor.getValue());
+        assertTrue(captor.getValue().contains("geojs"), captor.getValue());
+    }
+
+    @Test
+    void warmUp_failure_logsWarning() throws Exception {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 64, logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("8.8.8.8", CompletableFuture.failedFuture(new RuntimeException("egress down")));
+
+        logged.warmUp();
+        Thread.sleep(50);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).warning(captor.capture());
+        assertTrue(captor.getValue().contains("预热失败"), captor.getValue());
+        assertTrue(captor.getValue().contains("egress down"), captor.getValue());
+    }
+
+    @Test
+    void warmUp_emptyCountryCode_logsWarning() throws Exception {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 64, logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("8.8.8.8", CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("", "{}", "geojs")));
+
+        logged.warmUp();
+        Thread.sleep(50);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).warning(captor.capture());
+        assertTrue(captor.getValue().contains("空国家码"), captor.getValue());
+    }
 }
