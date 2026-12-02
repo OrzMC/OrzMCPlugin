@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.jokerhub.paper.plugin.orzmc.core.ports.config.TypedConfigProvider;
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.IpWhitelist;
 import com.jokerhub.paper.plugin.orzmc.infra.net.GeoIpClient;
+import com.jokerhub.paper.plugin.orzmc.infra.net.GeoIpHistory;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.BeforeEach;
@@ -353,5 +354,137 @@ class GeoIpAccessServiceTest {
         tinyCache.decide("1.1.1.1").join();
         verify(client, times(2))
                 .lookup(eq("1.1.1.1"), anyList(), any(java.time.Duration.class), any(java.time.Duration.class));
+    }
+    // ---- 历史国家码兜底（2026-12 线上验收：一次抖动两家源同时超时，老玩家被误踢）----
+
+    @Test
+    void decide_lookupFails_usesHistoryAndStaysAllowed() {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpHistory history = GeoIpHistory.inMemory();
+        history.record("1.2.3.4", "CN");
+        GeoIpAccessService withHistory = new GeoIpAccessService(client, configs, 1000L, 64, logger, history);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup(
+                "1.2.3.4",
+                CompletableFuture.failedFuture(new java.util.concurrent.CompletionException(new IllegalStateException(
+                        "GeoIP 查询失败 1.2.3.4（geojs: timeout(2150ms 单源硬上限); countryis: timeout(2150ms 单源硬上限)）"))));
+
+        GeoIpAccessService.Decision decision = withHistory.decide("1.2.3.4").join();
+
+        assertTrue(decision.allowed(), "有历史国家码时不应因为一次抖动把老玩家踢掉");
+        assertEquals("CN", decision.countryCode());
+        assertFalse(decision.lookupFailed(), "用历史兜底时不算「地区未验证」");
+        String log = captorWarnings(logger);
+        assertTrue(log.contains("历史记录"), "日志要写明用了历史兜底: " + log);
+        assertTrue(log.contains("单源硬上限"), "日志要保留逐条失败原因: " + log);
+    }
+
+    @Test
+    void decide_lookupFails_historyCountryNotAllowed_deniesByRegion() {
+        GeoIpHistory history = GeoIpHistory.inMemory();
+        history.record("1.2.3.4", "US");
+        GeoIpAccessService withHistory = new GeoIpAccessService(client, configs, 1000L, 64, null, history);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("1.2.3.4", CompletableFuture.failedFuture(new RuntimeException("boom")));
+
+        GeoIpAccessService.Decision decision = withHistory.decide("1.2.3.4").join();
+
+        assertFalse(decision.allowed(), "历史国家码也要过白名单");
+        assertEquals("US", decision.countryCode());
+    }
+
+    @Test
+    void decide_lookupFails_historyDisabled_noFallback() {
+        GeoIpHistory history = GeoIpHistory.inMemory();
+        history.record("1.2.3.4", "CN");
+        GeoIpAccessService withHistory = new GeoIpAccessService(client, configs, 1000L, 64, null, history);
+        when(configs.ipWhitelist())
+                .thenReturn(new IpWhitelist(List.of("CN"), false, List.of("geojs", "countryis"), 2000L, 5, 0));
+        stubLookup("1.2.3.4", CompletableFuture.failedFuture(new RuntimeException("boom")));
+
+        GeoIpAccessService.Decision decision = withHistory.decide("1.2.3.4").join();
+
+        assertFalse(decision.allowed(), "history_days=0 时回到 fail-close 原语义");
+        assertTrue(decision.lookupFailed());
+    }
+
+    @Test
+    void decide_lookupFails_historyTooOld_noFallback(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        // 40 天前的历史 + history_days=30 → 不兜底（IP 可能已重新分配）
+        java.nio.file.Path file = dir.resolve("geoip-history.json");
+        long old = System.currentTimeMillis() - java.time.Duration.ofDays(40).toMillis();
+        java.nio.file.Files.writeString(
+                file, "{\"version\":1,\"entries\":{\"1.2.3.4\":{\"cc\":\"CN\",\"at\":" + old + "}}}");
+        GeoIpHistory history = GeoIpHistory.open(file, null);
+        GeoIpAccessService withHistory = new GeoIpAccessService(client, configs, 1000L, 64, null, history);
+        when(configs.ipWhitelist())
+                .thenReturn(new IpWhitelist(List.of("CN"), false, List.of("geojs", "countryis"), 2000L, 5, 30));
+        stubLookup("1.2.3.4", CompletableFuture.failedFuture(new RuntimeException("boom")));
+
+        assertFalse(withHistory.decide("1.2.3.4").join().allowed());
+    }
+
+    /** 取全部 WARN 日志（可能多条）。 */
+    private static String captorWarnings(java.util.logging.Logger logger) {
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger, atLeastOnce()).warning(captor.capture());
+        return String.join(" | ", captor.getAllValues());
+    }
+
+    // ---- 启动预热 ----
+
+    @Test
+    void warmUp_allowListEmpty_skipsLookup() {
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of()));
+        service.warmUp();
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void warmUp_success_logsInfo() throws Exception {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 64, logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("8.8.8.8", CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("US", "{}", "geojs")));
+
+        logged.warmUp();
+        Thread.sleep(50);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).info(captor.capture());
+        assertTrue(captor.getValue().contains("预热成功"), captor.getValue());
+        assertTrue(captor.getValue().contains("geojs"), captor.getValue());
+    }
+
+    @Test
+    void warmUp_failure_logsWarning() throws Exception {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 64, logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("8.8.8.8", CompletableFuture.failedFuture(new RuntimeException("egress down")));
+
+        logged.warmUp();
+        Thread.sleep(50);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).warning(captor.capture());
+        assertTrue(captor.getValue().contains("预热失败"), captor.getValue());
+        assertTrue(captor.getValue().contains("egress down"), captor.getValue());
+    }
+
+    @Test
+    void warmUp_emptyCountryCode_logsWarning() throws Exception {
+        java.util.logging.Logger logger = mock(java.util.logging.Logger.class);
+        GeoIpAccessService logged = new GeoIpAccessService(client, configs, 1000L, 64, logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+        stubLookup("8.8.8.8", CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("", "{}", "geojs")));
+
+        logged.warmUp();
+        Thread.sleep(50);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(logger).warning(captor.capture());
+        assertTrue(captor.getValue().contains("空国家码"), captor.getValue());
     }
 }

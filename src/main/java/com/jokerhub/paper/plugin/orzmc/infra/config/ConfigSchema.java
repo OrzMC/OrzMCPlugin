@@ -30,8 +30,10 @@ public final class ConfigSchema {
      *  给老装补键；代码侧本来就有同值兜底，缺键也能跑）。
      *  v17（GeoIP 预算修正，2026-12）：线上日志坐实「主源吃掉整个预算、兜底源只剩 400ms」——
      *  `per_provider_timeout_ms` 1200→2000、`failure_cache_seconds` 30→5（默认值翻转见
-     *  {@code DefaultFlips}；仍为旧默认的安装自动翻，已自定义的保留）。 */
-    public static final int LATEST_VERSION = 17;
+     *  {@code DefaultFlips}；仍为旧默认的安装自动翻，已自定义的保留）。
+     *  v18（GeoIP 历史兜底，2026-12）：新增 `geoip.history_days`（解析失败时用该 IP 上次成功解析到的
+     *  国家码兜底；线上日志：两家源同时打满 2.15s 硬上限、7 秒后同 IP 又 702ms 查到 → 老玩家被误踢）。 */
+    public static final int LATEST_VERSION = 18;
 
     /** 可信版本下限：磁盘值低于此值（含缺失、旧版 config-version: 2）一律按 legacy 处理。 */
     public static final int MIN_TRUSTED_VERSION = 10;

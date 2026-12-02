@@ -96,6 +96,15 @@ public final class OrzServices {
 
         // 应用白名单配置
         featureModule.enableForceWhitelist(plugin);
+
+        // GeoIP 预热（后台）：提前暴露出口异常，并预暖 DNS/TLS/JIT，避免重启后首次登录吃冷启动延迟
+        platformModule.serverFacade().runAsync(() -> {
+            try {
+                featureModule.geoIpAccessService().warmUp();
+            } catch (RuntimeException ignored) {
+                // 预热只是优化，失败不能影响启动
+            }
+        });
     }
 
     public void shutdownAll() {
