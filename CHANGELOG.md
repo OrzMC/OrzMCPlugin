@@ -5,12 +5,22 @@
 > **升级须知（1.0.31）**
 > - **需要服务端 Paper/Folia 26.3+**：`api-version` 与支持版本一起抬到 26.3。仍在 26.2 上的服务器
 >   **无法加载**本版插件（Paper 会拒载 `api-version` 高于自身的插件）——请先升服务端，或继续用 1.0.30。
-> - **配置自动迁移（config-version 16 → 17）**：`geoip.per_provider_timeout_ms` 1200 → 2000、
->   `geoip.failure_cache_seconds` 30 → 5、`geoip.providers` `[countryis, geojs]` → `[geojs, countryis]`
->   （仅当磁盘值仍等于旧默认时自动翻，已自定义的保留），原文件先备份。
+> - **配置自动迁移（config-version 16 → 17 → 18）**：
+>   v17：`geoip.per_provider_timeout_ms` 1200 → 2000、`geoip.failure_cache_seconds` 30 → 5、
+>   `geoip.providers` `[countryis, geojs]` → `[geojs, countryis]`（仅当磁盘值仍等于旧默认时自动翻）；
+>   v18：新增 `geoip.history_days`（默认 30，0 = 关闭历史兜底）。原文件先备份。
 > - **GeoIP 登录等待上限从 3s 抬到 5s**：仅影响「新 IP 首次登录」，国家码仍缓存 12h。不改配置即可生效。
 
 ### 🐛 修复
+- **一次几秒的网络抖动不再把老玩家踢掉**（线上验收 `2026-12-02`）：
+  `[geoip] … 解析失败（按 fail-close 拒绝）: geojs: timeout(2150ms 单源硬上限…); countryis: timeout(2150ms…)`，
+  而 7 秒后同一 IP 又 `→ CN（geojs，702ms）`——两家源同时被一次 DNS/连接抖动打中（两者都在 Cloudflare 后面），
+  他的 IP 几分钟前还是正常解析过的。
+  - **历史国家码兜底** `geoip.history_days`（默认 30 天，0=关闭）：解析失败时用「该 IP 上次成功解析到的国家码」
+    代替，照旧过白名单（键是 IP 不是玩家，比 `fail_open` 安全得多）；`plugins/OrzMC/geoip-history.json` **重启不清空**
+    （旧版误踢正是「刚换版本重启、内存缓存为空」）。日志：`[geoip] … → CN（历史记录 3 天前，本次解析失败: …）`
+  - **启动预热**：插件启用后后台打一次真实查询——出口异常在启动日志就能看到（`预热失败`），
+    且重启后首个登录不再吃 1.6~1.7s 冷启动延迟（测服实测首个请求 1.6s、稳态 0.6s）。
 - **GeoIP 解析不再把正常玩家踢掉**（地区限制开启的服务器）：线上日志坐实（`2026-12-01`）
   `[geoip] … 解析失败（按 fail-close 拒绝）: countryis: TimeoutException; geojs: HttpConnectTimeoutException`，
   根因是**单源超时从来没真正生效**：`per_provider_timeout_ms`（1200）只设了 JDK 的连接/请求超时，

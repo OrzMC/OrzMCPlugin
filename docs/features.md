@@ -233,6 +233,15 @@ WITHER_SKULL / SLIME / STRAY），可直接增删（**完全替换**，不是叠
     - 为什么是 2000ms：实测一次冷连接（低频登录必然冷）的 DNS + TCP + TLS + 响应要 0.7~1.0s，1.2s 只剩毫厘余量
   - 解析失败的**短缓存** `failure_cache_seconds`（默认 5s）：上游抖动时同一 IP 不反复重试（否则配额被打光更慢恢复），成功结果仍缓存 12h；
     过长（曾为 30s）会让玩家重连必然失败，观感就是「连续几次解析失败」
+  - **历史国家码兑底** `history_days`（默认 30 天，0 = 关闭）：解析失败（两家源都超时/无数据）时，
+    用**该 IP 上次成功解析到的国家码**代替，照旧过白名单。2026-12 线上验收日志：
+    `geojs: timeout(2150ms 单源硬上限…); countryis: timeout(2150ms…)`（一次几秒的 DNS/连接抖动同时打中两家），
+    7 秒后同 IP 又 `702ms` 查到了——老玩家不该为这 7 秒被 fail-close 踢掉。
+    安全性：键是 **IP**（不是玩家），同一 IP 的国家码几乎不变；比全局 `fail_open`（地区不明的所有人都放行）安全得多。
+    存储 `plugins/OrzMC/geoip-history.json`（**重启不清空**——线上那次误踢正是「刚换版本重启、内存缓存为空」）。
+    日志：`[geoip] <ip> → CN（历史记录 3 天前，本次解析失败: …）`。
+  - **启动预热**：插件启用后在后台打一次真实查询，日志出现 `[geoip] 预热成功（geojs，650ms）` 或
+    `[geoip] 预热失败（出口可能异常…）`——出口问题在启动时就能看到，且重启后首个登录不再吃 1.6~1.7s 冷启动延迟。
   - 日志可观测（成功也打 INFO，便于统计成功率）：`[geoip] <ip> → CN（countryis，820ms）` / `[geoip] <ip> → CN（主源失败，兜底源 geojs，1963ms）` /
     `[geoip] <ip> 解析失败（按 fail-close 拒绝）: countryis: timeout(2150ms 单源硬上限：DNS 或连接建立卡死); geojs: HttpConnectTimeoutException(HTTP connect timed out)`
   - 通知不重复：fail-close 拒绝只发一条 `geoip_unverifiable`（不再额外发 `exception_alert`）；fail-open 放行才发 `exception_alert`

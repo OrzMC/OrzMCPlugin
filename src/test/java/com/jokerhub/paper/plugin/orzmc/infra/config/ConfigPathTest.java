@@ -11,7 +11,10 @@ class ConfigPathTest {
     void all_containsExpectedEntries() {
         Map<String, ConfigPath> all = ConfigPath.all();
         assertNotNull(all);
-        assertEquals(71, all.size(), "新增 geoip.providers / per_provider_timeout_ms / failure_cache_seconds 后应为 71");
+        assertEquals(
+                72,
+                all.size(),
+                "新增 geoip.providers / per_provider_timeout_ms / failure_cache_seconds / history_days 后应为 72");
     }
 
     @Test
