@@ -327,6 +327,47 @@ class GeoIpClientTest {
     }
 
     @Test
+    void lookup_emptyCountryCode_doesNotTripCircuitBreaker() throws Exception {
+        // 审查发现：空国家码 = 该源库里没这段数据（保留段/云段），不是源不健康。
+        // 之前把它也计进熔断，两个这种 IP 就会把健康源降级 1 分钟。
+        CompletableFuture<HttpResponse<String>> noData = respond(200, "{\"ip\":\"1.1.1.1\"}");
+        CompletableFuture<HttpResponse<String>> ok = respond(200, "{\"country\":\"CN\"}");
+        List<GeoIpClient.Provider> chain = List.of(GeoIpClient.Provider.GEOJS, GeoIpClient.Provider.COUNTRY_IS);
+        try (MockedStatic<AsyncHttp> asyncHttp = mockStatic(AsyncHttp.class)) {
+            asyncHttp
+                    .when(() -> AsyncHttp.get(
+                            startsWith("https://get.geojs.io/"),
+                            anyMap(),
+                            any(Duration.class),
+                            any(Duration.class),
+                            anyInt()))
+                    .thenReturn(noData);
+            asyncHttp
+                    .when(() -> AsyncHttp.get(
+                            startsWith("https://api.country.is/"),
+                            anyMap(),
+                            any(Duration.class),
+                            any(Duration.class),
+                            anyInt()))
+                    .thenReturn(ok);
+
+            for (int i = 0; i < 3; i++) {
+                assertEquals("CN", lookupWith(chain).join().countryCode());
+            }
+
+            // geojs 应仍然作为链头被尝试（没被空国家码降级）
+            asyncHttp.verify(
+                    () -> AsyncHttp.get(
+                            startsWith("https://get.geojs.io/"),
+                            anyMap(),
+                            any(Duration.class),
+                            any(Duration.class),
+                            anyInt()),
+                    times(3));
+        }
+    }
+
+    @Test
     void parseProviders_ignoresUnknownAndKeepsOrder() {
         assertEquals(
                 List.of(GeoIpClient.Provider.COUNTRY_IS, GeoIpClient.Provider.GEOJS),

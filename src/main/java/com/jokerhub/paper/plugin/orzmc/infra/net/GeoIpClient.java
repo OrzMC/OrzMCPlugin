@@ -305,9 +305,9 @@ public final class GeoIpClient {
         long timeoutMs = Math.min(perProviderTimeout.toMillis(), remainingMs);
         // 硬上限：JDK 的超时不含 DNS 解析，卡死的解析只能靠这一层兜住；同时保证「单源耗时」
         // 真的等于配置值（否则 AsyncHttp 看门狗的 +1s 余量会把兜底源的预算吃光，2026-12 事故）。
-        long hardCapMs = hardCapMs(timeoutMs, remainingMs);
+        long capMs = hardCapMs(timeoutMs, remainingMs);
         CompletableFuture<GeoIpResult> raw = fetch(provider, ipAddress, Duration.ofMillis(timeoutMs));
-        return raw.orTimeout(hardCapMs, TimeUnit.MILLISECONDS)
+        return raw.orTimeout(capMs, TimeUnit.MILLISECONDS)
                 .handle((result, ex) -> {
                     if (ex == null && result != null && !result.countryCode().isBlank()) {
                         markSuccess(provider);
@@ -315,9 +315,12 @@ public final class GeoIpClient {
                     }
                     if (ex != null) {
                         raw.cancel(true); // 硬上限命中后释放底层连接，别让它继续占着
+                        // 只有「真异常/超时」才计入熔断：空国家码是「这个源库里没这段数据」（保留段/云段），
+                        // 不是源不健康——把它算进熔断会让健康源被数据空洞打成劣化（2026-12 审查发现）。
+                        markFailure(provider);
                     }
-                    markFailure(provider);
-                    attempts.add(provider.id() + ": " + (ex != null ? describeFailure(ex, hardCapMs) : "空国家码"));
+                    attempts.add(
+                            provider.id() + ": " + (ex != null ? describeFailure(ex, capMs) : "空国家码（该源无此段数据，不计熔断）"));
                     return attempt(ipAddress, chain, index + 1, perProviderTimeout, deadlineNanos, attempts);
                 })
                 .thenCompose(cf -> cf);
