@@ -128,42 +128,46 @@ public final class GeoIpAccessService {
         long startNanos = System.nanoTime();
         Duration perProvider = Duration.ofMillis(whitelist.perProviderTimeoutMs());
         Duration totalBudget = Duration.ofMillis(Math.max(200L, DECISION_TIMEOUT_MS - DECISION_BUDGET_MARGIN_MS));
-        return client.lookup(ipAddress, whitelist.resolvedProviders(), perProvider, totalBudget)
-                .handle((res, ex) -> {
-                    if (ex != null || res == null) {
-                        // 查询失败：短缓存 + 一次性告警（带逐条 provider 失败原因）
-                        cacheFailure(ipAddress, whitelist.failureCacheSeconds());
-                        logWarning("[geoip] " + ipAddress + " 解析失败（按 fail-" + (failOpen ? "open 放行" : "close 拒绝")
-                                + "）: " + describe(ex));
-                        return new Decision(failOpen, "", allow, "", true);
-                    }
-                    String cc = res.countryCode() == null ? "" : res.countryCode();
-                    if (cc.isEmpty()) {
-                        // 拿到了响应但没有国家码（保留段/云段/第三方错误体）：同样按 fail_open 处置
-                        cacheFailure(ipAddress, whitelist.failureCacheSeconds());
-                        logWarning("[geoip] " + ipAddress + " 无国家码（源 " + res.provider() + "，按 fail-"
-                                + (failOpen ? "open 放行" : "close 拒绝") + "）");
-                        return new Decision(failOpen, "", allow, res.rawJson(), true);
-                    }
-                    cachePut(ipAddress, res);
-                    logLookupSuccess(ipAddress, res, startNanos);
-                    return toDecision(res, allow);
-                });
+        List<GeoIpClient.Provider> chain = whitelist.resolvedProviders();
+        String primaryId = chain.isEmpty() ? "" : chain.get(0).id();
+        return client.lookup(ipAddress, chain, perProvider, totalBudget).handle((res, ex) -> {
+            if (ex != null || res == null) {
+                // 查询失败：短缓存 + 一次性告警（带逐条 provider 失败原因）
+                cacheFailure(ipAddress, whitelist.failureCacheSeconds());
+                logWarning("[geoip] " + ipAddress + " 解析失败（按 fail-" + (failOpen ? "open 放行" : "close 拒绝") + "）: "
+                        + describe(ex));
+                return new Decision(failOpen, "", allow, "", true);
+            }
+            String cc = res.countryCode() == null ? "" : res.countryCode();
+            if (cc.isEmpty()) {
+                // 拿到了响应但没有国家码（保留段/云段/第三方错误体）：同样按 fail_open 处置
+                cacheFailure(ipAddress, whitelist.failureCacheSeconds());
+                logWarning("[geoip] " + ipAddress + " 无国家码（源 " + res.provider() + "，按 fail-"
+                        + (failOpen ? "open 放行" : "close 拒绝") + "）");
+                return new Decision(failOpen, "", allow, res.rawJson(), true);
+            }
+            cachePut(ipAddress, res);
+            logLookupSuccess(ipAddress, res, startNanos, primaryId);
+            return toDecision(res, allow);
+        });
     }
 
     /** 成功查询的一行观测：IP → 国家码，命中源与耗时（跨源兜底时尤其需要）。
      *
      * <p>2026-12 起**一律 INFO**：此前主源命中走 FINE（默认不可见），导致线上根本看不出成功率
-     * （两天的日志里只有 2 行 {@code [geoip]}）。国家码缓存 12h，日志量本就极小。</p> */
-    private void logLookupSuccess(String ipAddress, GeoIpClient.GeoIpResult res, long startNanos) {
+     * （两天的日志里只有 2 行 {@code [geoip]}）。国家码缓存 12h，日志量本就极小。</p>
+     *
+     * <p>{@code primaryId} 必须是**配置链的链头**（{@code geoip.providers[0]}），不能拿内置默认链去比：
+     * 服主把链改成 {@code [ipwhois, geojs]} 时，拿默认链头 {@code geojs} 去比会把「主源命中」误报成
+     * 「主源失败，兜底源 ipwhois」（2026-12 代码审查发现）。</p> */
+    private void logLookupSuccess(String ipAddress, GeoIpClient.GeoIpResult res, long startNanos, String primaryId) {
         if (logger == null) {
             return;
         }
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        boolean fellBack = !GeoIpClient.DEFAULT_PROVIDERS.isEmpty()
-                && !GeoIpClient.DEFAULT_PROVIDERS.get(0).id().equals(res.provider());
+        boolean fellBack = primaryId != null && !primaryId.isBlank() && !primaryId.equals(res.provider());
         logger.info("[geoip] " + ipAddress + " → " + res.countryCode()
-                + (fellBack ? "（主源失败，兜底源 " + res.provider() + "，" : "（" + res.provider() + "，")
+                + (fellBack ? "（主源 " + primaryId + " 失败，兜底源 " + res.provider() + "，" : "（" + res.provider() + "，")
                 + elapsedMs + "ms）");
     }
 
