@@ -27,8 +27,11 @@ public final class ConfigSchema {
      *  增补 MINECART 16→17 项、guard.blocked_commands 旧 7 项收编）。
      *  v16（GeoIP 多源，2026-11）：`geoip.providers` / `geoip.per_provider_timeout_ms` /
      *  `geoip.failure_cache_seconds` 三个新键（无默认翻转，只需抬版本让 {@code DefaultsMerger}
-     *  给老装补键；代码侧本来就有同值兜底，缺键也能跑）。 */
-    public static final int LATEST_VERSION = 16;
+     *  给老装补键；代码侧本来就有同值兜底，缺键也能跑）。
+     *  v17（GeoIP 预算修正，2026-12）：线上日志坐实「主源吃掉整个预算、兜底源只剩 400ms」——
+     *  `per_provider_timeout_ms` 1200→2000、`failure_cache_seconds` 30→5（默认值翻转见
+     *  {@code DefaultFlips}；仍为旧默认的安装自动翻，已自定义的保留）。 */
+    public static final int LATEST_VERSION = 17;
 
     /** 可信版本下限：磁盘值低于此值（含缺失、旧版 config-version: 2）一律按 legacy 处理。 */
     public static final int MIN_TRUSTED_VERSION = 10;

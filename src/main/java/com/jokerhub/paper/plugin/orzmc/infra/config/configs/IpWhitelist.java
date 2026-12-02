@@ -27,11 +27,13 @@ public record IpWhitelist(
         long perProviderTimeoutMs,
         int failureCacheSeconds) {
 
-    /** 单 provider 超时默认值（毫秒）：登录决策窗 3s 内要能切 2~3 家。 */
-    public static final long DEFAULT_PER_PROVIDER_TIMEOUT_MS = 1200L;
+    /** 单 provider 超时默认值（毫秒）：实测冷连接要 0.7~1.0s，2s 才有安全余量；
+     *  主源用满后兜底源仍有约 2.4s（决策窗 5s）。 */
+    public static final long DEFAULT_PER_PROVIDER_TIMEOUT_MS = 2000L;
 
-    /** 失败短缓存默认值（秒）：只挡住「同一 IP 在抖动期反复重试」，不延长误拦。 */
-    public static final int DEFAULT_FAILURE_CACHE_SECONDS = 30;
+    /** 失败短缓存默认值（秒）：只挡「同一 IP 在抖动期反复重试」，不延长误拦。
+     *  2026-12 由 30s 降到 5s：30s 内重连必失败，玩家观感就是「连续几次解析失败」。 */
+    public static final int DEFAULT_FAILURE_CACHE_SECONDS = 5;
 
     /** 默认 provider 链（配置留空时使用）。 */
     public static final List<String> DEFAULT_PROVIDERS =
@@ -51,6 +53,9 @@ public record IpWhitelist(
     public IpWhitelist(List<String> allowCountryCode) {
         this(allowCountryCode, false);
     }
+
+    /** 单 provider 超时上限（毫秒）：登录决策窗 5s 减 400ms 余量 = 4.6s，单源留一半即足够。 */
+    public static final long MAX_PER_PROVIDER_TIMEOUT_MS = 2_500L;
 
     /** 解析后的 provider 链（未知名字已忽略；为空 → 回退默认链）。 */
     public List<GeoIpClient.Provider> resolvedProviders() {
@@ -138,8 +143,9 @@ public record IpWhitelist(
         }
 
         long timeout = section.getLong("per_provider_timeout_ms", DEFAULT_PER_PROVIDER_TIMEOUT_MS);
-        if (timeout <= 0 || timeout > 3_000L) {
-            issues.add("非法: geoip.per_provider_timeout_ms 需在 1~3000 之间（登录决策窗只有 3s），当前 " + timeout);
+        if (timeout <= 0 || timeout > MAX_PER_PROVIDER_TIMEOUT_MS) {
+            issues.add("非法: geoip.per_provider_timeout_ms 需在 1~" + MAX_PER_PROVIDER_TIMEOUT_MS
+                    + " 之间（登录决策窗 5s，超过就没有兜底余地了），当前 " + timeout);
         }
         int failureCache = section.getInt("failure_cache_seconds", DEFAULT_FAILURE_CACHE_SECONDS);
         if (failureCache < 0 || failureCache > 600) {

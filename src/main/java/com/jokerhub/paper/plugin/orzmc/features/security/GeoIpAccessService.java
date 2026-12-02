@@ -32,8 +32,13 @@ public final class GeoIpAccessService {
      *
      * <p>阻塞发生在异步的 AsyncPlayerPreLoginEvent 处理器线程（netty 线程），不会阻塞主线程。
      * 超时未拿到结果则按 {@code fail_open} 策略处理，并告警到日志与群。</p>
+     *
+     * <p><b>2026-12 由 3s 抬到 5s</b>：实测一次冷连接（低频登录必然冷）的 DNS + TCP + TLS + 响应
+     * 要 0.7~1.0s，原 3s 窗口装不下「主源用满单源预算 + 兜底源再来一次」——主源稍慢就直接判失败、
+     * fail-close 把玩家踢掉（线上日志：{@code countryis: TimeoutException; geojs: HttpConnectTimeoutException}）。
+     * 代价只是新 IP 首次登录最多多等 2s（国家码仍缓存 12h，低频事件）。</p>
      */
-    public static final long DECISION_TIMEOUT_MS = 3_000L;
+    public static final long DECISION_TIMEOUT_MS = 5_000L;
 
     /** 留给「判定 + 调度」的余量：查询总预算 = 决策窗 - 该余量，确保结果在窗口内返回。 */
     private static final long DECISION_BUDGET_MARGIN_MS = 400L;
@@ -146,7 +151,10 @@ public final class GeoIpAccessService {
                 });
     }
 
-    /** 成功查询的一行观测：IP → 国家码，命中源与耗时（跨源兜底时尤其需要）。 */
+    /** 成功查询的一行观测：IP → 国家码，命中源与耗时（跨源兜底时尤其需要）。
+     *
+     * <p>2026-12 起**一律 INFO**：此前主源命中走 FINE（默认不可见），导致线上根本看不出成功率
+     * （两天的日志里只有 2 行 {@code [geoip]}）。国家码缓存 12h，日志量本就极小。</p> */
     private void logLookupSuccess(String ipAddress, GeoIpClient.GeoIpResult res, long startNanos) {
         if (logger == null) {
             return;
@@ -154,14 +162,9 @@ public final class GeoIpAccessService {
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
         boolean fellBack = !GeoIpClient.DEFAULT_PROVIDERS.isEmpty()
                 && !GeoIpClient.DEFAULT_PROVIDERS.get(0).id().equals(res.provider());
-        // 主源命中走 FINE（正常路径，避免刷屏）；兜底命中走 INFO（值得关注的降级信号）
-        if (fellBack) {
-            logger.info("[geoip] " + ipAddress + " → " + res.countryCode() + "（主源失败，兜底源 " + res.provider() + "，"
-                    + elapsedMs + "ms）");
-        } else if (logger.isLoggable(java.util.logging.Level.FINE)) {
-            logger.fine("[geoip] " + ipAddress + " → " + res.countryCode() + "（" + res.provider() + "，" + elapsedMs
-                    + "ms）");
-        }
+        logger.info("[geoip] " + ipAddress + " → " + res.countryCode()
+                + (fellBack ? "（主源失败，兜底源 " + res.provider() + "，" : "（" + res.provider() + "，")
+                + elapsedMs + "ms）");
     }
 
     private void logWarning(String message) {

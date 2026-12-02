@@ -111,7 +111,12 @@ public final class DefaultFlips {
                             "AXOLOTL",
                             "BEE",
                             "IRON_GOLEM"),
-                    15));
+                    15),
+            // ---- v17：GeoIP 预算修正（线上日志：主源吃掉 2.2s，兜底源只剩 400ms）----
+            // 单源 1200 → 2000（冷连接实测 0.7~1.0s，1.2s 没余量）
+            new FlipSpec("geoip.per_provider_timeout_ms", 1200L, 17),
+            // 失败短缓存 30s → 5s（30s 内重连必失败 = 玩家观感「连续几次解析失败」）
+            new FlipSpec("geoip.failure_cache_seconds", 30, 17));
 
     public static FlipResult apply(FileConfiguration cfg, FileConfiguration defaults, int fromVersion) {
         List<String> flipped = new ArrayList<>();

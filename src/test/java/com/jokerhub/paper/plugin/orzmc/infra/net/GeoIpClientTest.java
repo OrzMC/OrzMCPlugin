@@ -65,12 +65,12 @@ class GeoIpClientTest {
 
             assertEquals("CN", result.countryCode(), "国家码应归一化为大写");
             assertEquals("countryis", result.provider());
-            // 单源超时默认 1.2s（决策窗 3s 内要能切下一家）
+            // 单源超时默认 2s（冷连接实测 0.7~1.0s；决策窗 5s 内要能切下一家）
             asyncHttp.verify(() -> AsyncHttp.get(
                     startsWith("https://api.country.is/1.2.3.4"),
                     anyMap(),
-                    eq(Duration.ofMillis(1200)),
-                    eq(Duration.ofMillis(1200)),
+                    eq(Duration.ofMillis(2000)),
+                    eq(Duration.ofMillis(2000)),
                     eq(0)));
         }
     }
@@ -233,6 +233,99 @@ class GeoIpClientTest {
     }
 
     @Test
+    void lookup_primaryHangs_fallbackStillGetsItsOwnBudget() throws Exception {
+        // 2026-12 线上事故回归：主源卡住（日志里 countryis: TimeoutException）时，兜底源只剩 ~400ms →
+        // geojs: HttpConnectTimeoutException → fail-close 踢人。单源必须有硬上限，让兜底源拿到完整预算。
+        CompletableFuture<GeoIpClient.GeoIpResult> hanging = new CompletableFuture<>(); // 永不完成
+        GeoIpClient hangingPrimary = new GeoIpClient(Duration.ofMillis(300), (provider, ip, timeout) -> {
+            if (provider == GeoIpClient.Provider.GEOJS) {
+                return hanging;
+            }
+            return CompletableFuture.completedFuture(new GeoIpClient.GeoIpResult("CN", "{}", provider.id()));
+        });
+
+        long start = System.nanoTime();
+        GeoIpClient.GeoIpResult result = hangingPrimary
+                .lookup(
+                        "1.2.3.4",
+                        List.of(GeoIpClient.Provider.GEOJS, GeoIpClient.Provider.COUNTRY_IS),
+                        Duration.ofMillis(300),
+                        Duration.ofMillis(2500))
+                .join();
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+
+        assertEquals("CN", result.countryCode(), "卡住的主源必须被硬上限切断，兜底源要能成功");
+        assertEquals("countryis", result.provider());
+        assertEquals(450L, GeoIpClient.hardCapMs(300, 2500), "硬上限 = 单源超时 + 余量");
+        assertTrue(elapsedMs < 1500L, "单源硬上限应远早于总预算触发，实际 " + elapsedMs + "ms");
+    }
+
+    @Test
+    void lookup_allProvidersHang_reportsHardCapPerProvider() throws Exception {
+        CompletableFuture<GeoIpClient.GeoIpResult> hanging = new CompletableFuture<>();
+        GeoIpClient stuck = new GeoIpClient(Duration.ofMillis(100), (provider, ip, timeout) -> hanging);
+
+        java.util.concurrent.CompletionException ce = assertThrows(
+                java.util.concurrent.CompletionException.class,
+                () -> stuck.lookup(
+                                "1.2.3.4",
+                                List.of(
+                                        GeoIpClient.Provider.GEOJS,
+                                        GeoIpClient.Provider.COUNTRY_IS,
+                                        GeoIpClient.Provider.IPWHOIS),
+                                Duration.ofMillis(100),
+                                Duration.ofMillis(2500))
+                        .join());
+
+        assertInstanceOf(GeoIpClient.LookupException.class, ce.getCause(), "根因应为 LookupException: " + ce);
+        List<String> attempts = ((GeoIpClient.LookupException) ce.getCause()).attempts();
+        assertEquals(3, attempts.size(), "每家都应拿到自己的预算: " + attempts);
+        for (String attempt : attempts) {
+            assertTrue(attempt.contains("单源硬上限"), "硬上限命中应单独措词: " + attempts);
+        }
+    }
+
+    @Test
+    void lookup_deprioritizesProviderAfterConsecutiveFailures() throws Exception {
+        // 简易熔断：同一源连续失败 2 次 → 1 分钟内排到链尾，不再占链头吃预算
+        CompletableFuture<HttpResponse<String>> refused = fail(new java.net.ConnectException("connection refused"));
+        CompletableFuture<HttpResponse<String>> ok = respond(200, "{\"country_code\":\"CN\"}");
+        List<GeoIpClient.Provider> chain = List.of(GeoIpClient.Provider.COUNTRY_IS, GeoIpClient.Provider.GEOJS);
+        try (MockedStatic<AsyncHttp> asyncHttp = mockStatic(AsyncHttp.class)) {
+            asyncHttp
+                    .when(() -> AsyncHttp.get(
+                            startsWith("https://api.country.is/"),
+                            anyMap(),
+                            any(Duration.class),
+                            any(Duration.class),
+                            anyInt()))
+                    .thenReturn(refused);
+            asyncHttp
+                    .when(() -> AsyncHttp.get(
+                            startsWith("https://get.geojs.io/"),
+                            anyMap(),
+                            any(Duration.class),
+                            any(Duration.class),
+                            anyInt()))
+                    .thenReturn(ok);
+
+            lookupWith(chain).join(); // 第 1 次失败
+            lookupWith(chain).join(); // 第 2 次失败 → 熔断
+            GeoIpClient.GeoIpResult result = lookupWith(chain).join(); // 第 3 次：geojs 已在链头
+
+            assertEquals("geojs", result.provider());
+            asyncHttp.verify(
+                    () -> AsyncHttp.get(
+                            startsWith("https://api.country.is/"),
+                            anyMap(),
+                            any(Duration.class),
+                            any(Duration.class),
+                            anyInt()),
+                    times(2));
+        }
+    }
+
+    @Test
     void parseProviders_ignoresUnknownAndKeepsOrder() {
         assertEquals(
                 List.of(GeoIpClient.Provider.COUNTRY_IS, GeoIpClient.Provider.GEOJS),
@@ -253,7 +346,7 @@ class GeoIpClientTest {
 
     /** 用显式 provider 链查询（默认链顺序另有专门用例，测试不依赖它）。 */
     private CompletableFuture<GeoIpClient.GeoIpResult> lookupWith(List<GeoIpClient.Provider> chain) {
-        return client.lookup("1.2.3.4", chain, Duration.ofMillis(1200), Duration.ofMillis(2500));
+        return client.lookup("1.2.3.4", chain, Duration.ofMillis(2000), Duration.ofMillis(4600));
     }
 
     @SuppressWarnings("unchecked")
