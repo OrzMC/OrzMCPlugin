@@ -45,6 +45,7 @@ import com.jokerhub.paper.plugin.orzmc.features.teleport.TeleportBowService;
 import com.jokerhub.paper.plugin.orzmc.features.tnt.TntEventService;
 import com.jokerhub.paper.plugin.orzmc.features.whitelist.WhitelistEventService;
 import com.jokerhub.paper.plugin.orzmc.infra.binding.EventBinder;
+import com.jokerhub.paper.plugin.orzmc.infra.net.GeoIpHistory;
 import java.util.Arrays;
 import org.bukkit.GameMode;
 import org.bukkit.event.Listener;
@@ -132,7 +133,11 @@ public final class FeatureModule implements ServiceModule {
         // Feature services
         // 注入 logger：多源兜底后需要看到「主源失败→兜底命中」与「逐条失败原因」（#538 排障）
         this.geoIpAccessService = new GeoIpAccessService(
-                platform.configs(), platform.serverFacade().logger());
+                platform.configs(),
+                platform.serverFacade().logger(),
+                GeoIpHistory.open(
+                        new java.io.File(platform.configService().dataFolder(), "geoip-history.json").toPath(),
+                        platform.serverFacade().logger()));
         this.accessRuleService = new AccessRuleService(
                 platform.configService(), platform.serverFacade().logger());
         // 命令审计 + 危险命令判定核心：由平台模块统一持有（$e 与事件共享同一实例）
@@ -376,6 +381,11 @@ public final class FeatureModule implements ServiceModule {
     }
 
     // --- Event Listener Registration ---
+
+    /** GeoIP 判定服务（{@code OrzServices} 启动预热用）。 */
+    public GeoIpAccessService geoIpAccessService() {
+        return geoIpAccessService;
+    }
 
     public void setupEventListeners(OrzMC plugin) {
         // 实体传送策略配置：启动时读一次（与历史装配时机一致）

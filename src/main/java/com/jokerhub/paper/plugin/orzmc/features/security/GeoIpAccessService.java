@@ -3,6 +3,7 @@ package com.jokerhub.paper.plugin.orzmc.features.security;
 import com.jokerhub.paper.plugin.orzmc.core.ports.config.TypedConfigProvider;
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.IpWhitelist;
 import com.jokerhub.paper.plugin.orzmc.infra.net.GeoIpClient;
+import com.jokerhub.paper.plugin.orzmc.infra.net.GeoIpHistory;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -25,6 +26,12 @@ import java.util.logging.Logger;
  *
  * <p>失败策略保持原语义：{@code geoip.fail_open} 决定「无法验证地区」时放行（可用性优先）还是拒绝
  * （安全优先，默认）。</p>
+ *
+ * <p><b>2026-12 线上验收后再加「历史兜底」</b>：一次几秒的 DNS/连接抖动能让两家源<b>同时</b>打满单源硬上限
+ * （实测 {@code geojs: timeout(2150ms 单源硬上限…); countryis: timeout(2150ms…)}，7 秒后同 IP 又 702ms 查到），
+ * 老玩家因此被 fail-close 踢掉。现在解析失败时先查 {@link GeoIpHistory}（<b>持久化</b>的「该 IP 上次成功
+ * 解析到的国家码」，默认 30 天有效）：命中就当正常结果照旧过白名单——只复用「这条 IP 自己的历史」，
+ * 比全局 {@code fail_open}（地区不明的所有人都放行）安全得多。</p>
  */
 public final class GeoIpAccessService {
     /**
@@ -75,33 +82,51 @@ public final class GeoIpAccessService {
 
     private final Logger logger;
 
+    /** 历史国家码（持久化）：解析失败时用它兑底，避免一次网络抖动就把老玩家踢掉。 */
+    private final GeoIpHistory history;
+
     public GeoIpAccessService(TypedConfigProvider configs) {
-        this(new GeoIpClient(), configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, null);
+        this(new GeoIpClient(), configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, null, GeoIpHistory.inMemory());
     }
 
     public GeoIpAccessService(TypedConfigProvider configs, Logger logger) {
-        this(new GeoIpClient(), configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, logger);
+        this(new GeoIpClient(), configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, logger, GeoIpHistory.inMemory());
+    }
+
+    public GeoIpAccessService(TypedConfigProvider configs, Logger logger, GeoIpHistory history) {
+        this(new GeoIpClient(), configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, logger, history);
     }
 
     GeoIpAccessService(GeoIpClient client, TypedConfigProvider configs) {
-        this(client, configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, null);
+        this(client, configs, CACHE_TTL_MS, MAX_CACHE_ENTRIES, null, GeoIpHistory.inMemory());
     }
 
     GeoIpAccessService(GeoIpClient client, TypedConfigProvider configs, long cacheTtlMillis) {
-        this(client, configs, cacheTtlMillis, MAX_CACHE_ENTRIES, null);
+        this(client, configs, cacheTtlMillis, MAX_CACHE_ENTRIES, null, GeoIpHistory.inMemory());
     }
 
     GeoIpAccessService(GeoIpClient client, TypedConfigProvider configs, long cacheTtlMillis, int maxCacheEntries) {
-        this(client, configs, cacheTtlMillis, maxCacheEntries, null);
+        this(client, configs, cacheTtlMillis, maxCacheEntries, null, GeoIpHistory.inMemory());
     }
 
     GeoIpAccessService(
             GeoIpClient client, TypedConfigProvider configs, long cacheTtlMillis, int maxCacheEntries, Logger logger) {
+        this(client, configs, cacheTtlMillis, maxCacheEntries, logger, GeoIpHistory.inMemory());
+    }
+
+    GeoIpAccessService(
+            GeoIpClient client,
+            TypedConfigProvider configs,
+            long cacheTtlMillis,
+            int maxCacheEntries,
+            Logger logger,
+            GeoIpHistory history) {
         this.client = client;
         this.configs = configs;
         this.cacheTtlMillis = cacheTtlMillis;
         this.maxCacheEntries = maxCacheEntries;
         this.logger = logger;
+        this.history = history == null ? GeoIpHistory.inMemory() : history;
     }
 
     public CompletableFuture<Decision> decide(String ipAddress) {
@@ -132,7 +157,12 @@ public final class GeoIpAccessService {
         String primaryId = chain.isEmpty() ? "" : chain.get(0).id();
         return client.lookup(ipAddress, chain, perProvider, totalBudget).handle((res, ex) -> {
             if (ex != null || res == null) {
-                // 查询失败：短缓存 + 一次性告警（带逐条 provider 失败原因）
+                // 查询失败：先看能不能用历史国家码兑底（一次几秒的 DNS/连接抖动不该踢老玩家），
+                // 实在没历史才走短缓存 + 按 fail_open 处置。
+                Decision fromHistory = historyFallback(ipAddress, allow, whitelist, describe(ex));
+                if (fromHistory != null) {
+                    return fromHistory;
+                }
                 cacheFailure(ipAddress, whitelist.failureCacheSeconds());
                 logWarning("[geoip] " + ipAddress + " 解析失败（按 fail-" + (failOpen ? "open 放行" : "close 拒绝") + "）: "
                         + describe(ex));
@@ -140,16 +170,71 @@ public final class GeoIpAccessService {
             }
             String cc = res.countryCode() == null ? "" : res.countryCode();
             if (cc.isEmpty()) {
-                // 拿到了响应但没有国家码（保留段/云段/第三方错误体）：同样按 fail_open 处置
+                // 拿到了响应但没有国家码（保留段/云段/第三方错误体）：同样先试历史，再按 fail_open 处置
+                Decision fromHistory = historyFallback(ipAddress, allow, whitelist, "无国家码（源 " + res.provider() + "）");
+                if (fromHistory != null) {
+                    return fromHistory;
+                }
                 cacheFailure(ipAddress, whitelist.failureCacheSeconds());
                 logWarning("[geoip] " + ipAddress + " 无国家码（源 " + res.provider() + "，按 fail-"
                         + (failOpen ? "open 放行" : "close 拒绝") + "）");
                 return new Decision(failOpen, "", allow, res.rawJson(), true);
             }
             cachePut(ipAddress, res);
+            history.record(ipAddress, cc);
             logLookupSuccess(ipAddress, res, startNanos, primaryId);
             return toDecision(res, allow);
         });
+    }
+
+    /**
+     * 启动预热：后台打一次真实查询（固定 IP，不进缓存/历史）。
+     *
+     * <p>作用：① 提前暴露「出口不通」——启动日志里就能看到 WARN，而不是等第一个玩家被误踢；
+     * ② 预先把 DNS / TLS / JIT 预热好，重启后的首次登录不再吃 1.6~1.7s 的冷启动延迟
+     * （2026-12 测试服实测：进程首个请求 1.6s，稳态 0.6s）。</p>
+     */
+    public void warmUp() {
+        IpWhitelist whitelist = configs.ipWhitelist();
+        if (whitelist.allowCountryCode().isEmpty()) {
+            return; // 未开地区限制，不需要查询
+        }
+        long startNanos = System.nanoTime();
+        client.lookup(
+                        "8.8.8.8",
+                        whitelist.resolvedProviders(),
+                        Duration.ofMillis(whitelist.perProviderTimeoutMs()),
+                        Duration.ofMillis(DECISION_TIMEOUT_MS - DECISION_BUDGET_MARGIN_MS))
+                .whenComplete((res, ex) -> {
+                    long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
+                    if (ex != null || res == null || res.countryCode().isBlank()) {
+                        logWarning(
+                                "[geoip] 预热失败（出口可能异常；登录时将走历史兜底/fail-close）: " + (ex != null ? describe(ex) : "空国家码"));
+                        return;
+                    }
+                    if (logger != null) {
+                        logger.info("[geoip] 预热成功（" + res.provider() + "，" + elapsedMs + "ms）");
+                    }
+                });
+    }
+
+    /**
+     * 历史兜底：本次解析失败时，用「该 IP 上次成功解析到的国家码」代替。
+     *
+     * <p>命中即当作正常结果（照旧过白名单比对）并回填 12h 正缓存，后续登录不再打第三方；
+     * 不命中返回 {@code null}，由调用方走 fail_open/fail-close。</p>
+     */
+    private Decision historyFallback(
+            String ipAddress, List<String> allow, IpWhitelist whitelist, String failureReason) {
+        GeoIpHistory.Entry entry = history.get(ipAddress, Duration.ofDays(whitelist.historyDays()));
+        if (entry == null) {
+            return null;
+        }
+        GeoIpClient.GeoIpResult recalled = new GeoIpClient.GeoIpResult(entry.countryCode(), "", "history");
+        cachePut(ipAddress, recalled);
+        logWarning("[geoip] " + ipAddress + " → " + entry.countryCode() + "（历史记录 " + GeoIpHistory.describeAge(entry)
+                + "，本次解析失败: " + failureReason + "）");
+        return toDecision(recalled, allow);
     }
 
     /** 成功查询的一行观测：IP → 国家码，命中源与耗时（跨源兜底时尤其需要）。

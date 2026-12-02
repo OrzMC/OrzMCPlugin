@@ -25,7 +25,8 @@ public record IpWhitelist(
         boolean failOpen,
         List<String> providers,
         long perProviderTimeoutMs,
-        int failureCacheSeconds) {
+        int failureCacheSeconds,
+        int historyDays) {
 
     /** 单 provider 超时默认值（毫秒）：实测冷连接要 0.7~1.0s，2s 才有安全余量；
      *  主源用满后兜底源仍有约 2.4s（决策窗 5s）。 */
@@ -35,18 +36,35 @@ public record IpWhitelist(
      *  2026-12 由 30s 降到 5s：30s 内重连必失败，玩家观感就是「连续几次解析失败」。 */
     public static final int DEFAULT_FAILURE_CACHE_SECONDS = 5;
 
+    /** 历史国家码兜底有效期（天）默认值：IP 归属几周内几乎不变；0 = 关闭。 */
+    public static final int DEFAULT_HISTORY_DAYS = 30;
+
+    /** 历史国家码兜底有效期上限（天）：再长就没意义了（IP 可能已重新分配）。 */
+    public static final int MAX_HISTORY_DAYS = 365;
+
     /** 默认 provider 链（配置留空时使用）。 */
     public static final List<String> DEFAULT_PROVIDERS =
             GeoIpClient.DEFAULT_PROVIDERS.stream().map(GeoIpClient.Provider::id).toList();
 
-    /** 兼容两参构造：provider 链/超时/失败缓存取默认值。 */
+    /** 兼容两参构造：provider 链/超时/失败缓存/历史天数取默认值。 */
     public IpWhitelist(List<String> allowCountryCode, boolean failOpen) {
         this(
                 allowCountryCode,
                 failOpen,
                 DEFAULT_PROVIDERS,
                 DEFAULT_PER_PROVIDER_TIMEOUT_MS,
-                DEFAULT_FAILURE_CACHE_SECONDS);
+                DEFAULT_FAILURE_CACHE_SECONDS,
+                DEFAULT_HISTORY_DAYS);
+    }
+
+    /** 兼容三～五参构造（历史天数取默认）。 */
+    public IpWhitelist(
+            List<String> allowCountryCode,
+            boolean failOpen,
+            List<String> providers,
+            long perProviderTimeoutMs,
+            int failureCacheSeconds) {
+        this(allowCountryCode, failOpen, providers, perProviderTimeoutMs, failureCacheSeconds, DEFAULT_HISTORY_DAYS);
     }
 
     /** 兼容单参构造：默认 fail-close（安全优先）。 */
@@ -68,6 +86,7 @@ public record IpWhitelist(
         List<String> providerNames = new ArrayList<>(DEFAULT_PROVIDERS);
         long perProviderTimeoutMs = DEFAULT_PER_PROVIDER_TIMEOUT_MS;
         int failureCacheSeconds = DEFAULT_FAILURE_CACHE_SECONDS;
+        int historyDays = DEFAULT_HISTORY_DAYS;
         boolean failOpen = false;
         if (cfg != null) {
             Object raw = cfg.get("allow_country_code");
@@ -93,8 +112,11 @@ public record IpWhitelist(
             perProviderTimeoutMs = timeout > 0 ? timeout : DEFAULT_PER_PROVIDER_TIMEOUT_MS;
             int failureCache = cfg.getInt("failure_cache_seconds", DEFAULT_FAILURE_CACHE_SECONDS);
             failureCacheSeconds = Math.max(0, failureCache);
+            int history = cfg.getInt("history_days", DEFAULT_HISTORY_DAYS);
+            historyDays = Math.min(MAX_HISTORY_DAYS, Math.max(0, history));
         }
-        return new IpWhitelist(list, failOpen, List.copyOf(providerNames), perProviderTimeoutMs, failureCacheSeconds);
+        return new IpWhitelist(
+                list, failOpen, List.copyOf(providerNames), perProviderTimeoutMs, failureCacheSeconds, historyDays);
     }
 
     /**
@@ -150,6 +172,11 @@ public record IpWhitelist(
         int failureCache = section.getInt("failure_cache_seconds", DEFAULT_FAILURE_CACHE_SECONDS);
         if (failureCache < 0 || failureCache > 600) {
             issues.add("非法: geoip.failure_cache_seconds 需在 0~600 之间（0 = 关闭失败缓存），当前 " + failureCache);
+        }
+        int historyDays = section.getInt("history_days", DEFAULT_HISTORY_DAYS);
+        if (historyDays < 0 || historyDays > MAX_HISTORY_DAYS) {
+            issues.add(
+                    "非法: geoip.history_days 需在 0~" + MAX_HISTORY_DAYS + " 之间（0 = 关闭历史兜底；过大易拿过期归属判定），当前 " + historyDays);
         }
     }
 }
