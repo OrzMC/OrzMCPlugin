@@ -45,8 +45,8 @@ docker run -p 3000:3000 ghcr.io/... # 具体镜像/参数见 country.is 官网 "
 geoip:
   fail_open: false                      # ← 不动，保持 fail-close
   providers: [countryis, geojs]         # countryis 指向自建时，用 hosts 或反代把 api.country.is 指到自建实例
-  per_provider_timeout_ms: 1200
-  failure_cache_seconds: 30
+  per_provider_timeout_ms: 2000
+  failure_cache_seconds: 5
 ```
 
 > 说明：`providers` 目前只接受内置源名（`countryis` / `geojs` / `ipwhois`），**不支持自定义 URL**。

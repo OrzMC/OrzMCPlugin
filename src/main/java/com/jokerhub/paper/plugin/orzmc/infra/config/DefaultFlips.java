@@ -116,7 +116,10 @@ public final class DefaultFlips {
             // 单源 1200 → 2000（冷连接实测 0.7~1.0s，1.2s 没余量）
             new FlipSpec("geoip.per_provider_timeout_ms", 1200L, 17),
             // 失败短缓存 30s → 5s（30s 内重连必失败 = 玩家观感「连续几次解析失败」）
-            new FlipSpec("geoip.failure_cache_seconds", 30, 17));
+            new FlipSpec("geoip.failure_cache_seconds", 30, 17),
+            // 默认链 countryis→geojs 改为 geojs→countryis（2026-12 实测：两家都 40/40，
+            // geojs 冷连接更快且不返 404；ipwho.is 36/40 不进链）
+            new FlipSpec("geoip.providers", List.of("countryis", "geojs"), 17));
 
     public static FlipResult apply(FileConfiguration cfg, FileConfiguration defaults, int fromVersion) {
         List<String> flipped = new ArrayList<>();

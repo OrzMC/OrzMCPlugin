@@ -221,9 +221,12 @@ WITHER_SKULL / SLIME / STRAY），可直接增删（**完全替换**，不是叠
 - 玩家登录前异步查询 IP 地理位置
 - 仅允许配置的国家代码（`allow_country_code`）通过；未配置时放行所有 IP
 - 内网/私有地址（RFC1918、环回、CGNAT、链路本地及 IPv6 内网段）直接放行，不触发 GeoIP 查询
-- **多源兜底（2026-11，开关 #538）**：`providers` 按顺序依次尝试（默认 `countryis → geojs`；均 HTTPS、免 key、无需付费），
+- **多源兜底（2026-11，开关 #538）**：`providers` 按顺序依次尝试（默认 `geojs → countryis`；均 HTTPS、免 key、无需付费），
   首个拿到国家码的胜出——单源超时/限流不再直接导致登录失败（之前只打一家，上游抖动就成了「把正常玩家踢掉，重试一次才进来」）
-  - 默认链为什么是这个顺序：`country.is` 免费且**明确允许商业使用、无配额**（仅 10 req/s/IP 防滥用）、数据源 MaxMind GeoLite2 每日更新、**开源可 Docker 自托管**；`get.geojs.io` 免费且官方标注**无速率限制**；`ipwho.is` 免费额度有限 → **不进默认链**，需要时在 `providers` 里显式加
+  - **默认链为什么是这个顺序（2026-12 实测）**：在 **生产主机容器内**用插件同参数（connectTimeout/requestTimeout 2000ms、每次新建客户端= 冷连接）各打 40 次：
+    `geojs` 40/40、p50 614ms / p95 645ms；`countryis` 40/40、p50 706ms / p95 735ms，但 `api.country.is` 对 Cloudflare/Quad9 等 anycast 段直接返 **404**（等于白吃一个预算槽）；
+    `ipwho.is` 只有 **36/40**（4 次 `HttpConnectTimeoutException` ≈2s）+ 免费额度有限 → 默认不启用。两家成功率相同时，把「延迟更低且不返 404」的放前面。
+    如需「商业条款最明确 / 可自托管」优先，改成 `[countryis, geojs]` 即可（国家码结果一致）。
   - 单源超时 `per_provider_timeout_ms`（默认 2000ms，上限 2500）；查询总预算自动卡在登录决策窗（5s）内，用尽即切下一家/失败，**绝不因多试几家把窗撑爆**
     - **单源耗时是真的单源**（2026-12 修正）：每次尝试另加一层硬上限，否则 `AsyncHttp` 看门狗的 +1s 余量会让「主源卡住」吃掉几乎整个预算、兜底源只剩几百毫秒（线上实测：`countryis: TimeoutException; geojs: HttpConnectTimeoutException` → fail-close 踢人）
     - **简易熔断**：同一源连续失败 2 次 → 1 分钟内排到链尾（仍可尝试，只是不再占链头吃预算），成功一次即复位
