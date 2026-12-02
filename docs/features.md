@@ -224,9 +224,15 @@ WITHER_SKULL / SLIME / STRAY），可直接增删（**完全替换**，不是叠
 - **多源兜底（2026-11，开关 #538）**：`providers` 按顺序依次尝试（默认 `countryis → geojs`；均 HTTPS、免 key、无需付费），
   首个拿到国家码的胜出——单源超时/限流不再直接导致登录失败（之前只打一家，上游抖动就成了「把正常玩家踢掉，重试一次才进来」）
   - 默认链为什么是这个顺序：`country.is` 免费且**明确允许商业使用、无配额**（仅 10 req/s/IP 防滥用）、数据源 MaxMind GeoLite2 每日更新、**开源可 Docker 自托管**；`get.geojs.io` 免费且官方标注**无速率限制**；`ipwho.is` 免费额度有限 → **不进默认链**，需要时在 `providers` 里显式加
-  - 单源超时 `per_provider_timeout_ms`（默认 1200ms）；查询总预算自动卡在登录决策窗（3s）内，用尽即切下一家/失败，**绝不因多试几家把窗撑爆**
-  - 解析失败的**短缓存** `failure_cache_seconds`（默认 30s）：上游抖动时同一 IP 不反复重试（否则配额被打光更慢恢复），成功结果仍缓存 12h
-  - 日志可观测：`[geoip] <ip> → CN（主源失败，兜底源 countryis，180ms）` / `[geoip] <ip> 解析失赦（按 fail-close 拒绝）: geojs: HttpTimeoutException(timeout); …`
+  - 单源超时 `per_provider_timeout_ms`（默认 2000ms，上限 2500）；查询总预算自动卡在登录决策窗（5s）内，用尽即切下一家/失败，**绝不因多试几家把窗撑爆**
+    - **单源耗时是真的单源**（2026-12 修正）：每次尝试另加一层硬上限，否则 `AsyncHttp` 看门狗的 +1s 余量会让「主源卡住」吃掉几乎整个预算、兜底源只剩几百毫秒（线上实测：`countryis: TimeoutException; geojs: HttpConnectTimeoutException` → fail-close 踢人）
+    - **简易熔断**：同一源连续失败 2 次 → 1 分钟内排到链尾（仍可尝试，只是不再占链头吃预算），成功一次即复位
+    - 为什么是 2000ms：实测一次冷连接（低频登录必然冷）的 DNS + TCP + TLS + 响应要 0.7~1.0s，1.2s 只剩毫厘余量
+  - 解析失败的**短缓存** `failure_cache_seconds`（默认 5s）：上游抖动时同一 IP 不反复重试（否则配额被打光更慢恢复），成功结果仍缓存 12h；
+    过长（曾为 30s）会让玩家重连必然失败，观感就是「连续几次解析失败」
+  - 日志可观测（成功也打 INFO，便于统计成功率）：`[geoip] <ip> → CN（countryis，820ms）` / `[geoip] <ip> → CN（主源失败，兜底源 geojs，1963ms）` /
+    `[geoip] <ip> 解析失败（按 fail-close 拒绝）: countryis: timeout(2150ms 单源硬上限：DNS 或连接建立卡死); geojs: HttpConnectTimeoutException(HTTP connect timed out)`
+  - 通知不重复：fail-close 拒绝只发一条 `geoip_unverifiable`（不再额外发 `exception_alert`）；fail-open 放行才发 `exception_alert`
 - **决策：不内置离线 IP 库**（2026-11 评估结论）——做过体积与维护成本测算（DB-IP Lite country 原始 mmdb 8.12 MB /
   自建紧凑表 2.18 MB，jar 3.3 MB 分别涨到 ≈7.5 MB 与 ≈4.6 MB），但**月度数据刷新流程 + CC BY 署名义务 +
   判定口径变化需复核白名单**会让项目复杂度与长期维护成本不可控，故**明确不做**。需要「少依赖第三方」时改用：

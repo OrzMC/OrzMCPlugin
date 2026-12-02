@@ -114,9 +114,8 @@ class PlayerEventServiceTest extends ServiceTestBase {
     }
 
     @Test
-    void handleGeoIpDecision_deniedButLookupFailed_failClose_blocksAndAlerts() {
+    void handleGeoIpDecision_deniedButLookupFailed_failClose_blocksWithSingleNotification() {
         when(server.logger()).thenReturn(logger);
-        when(configs.renderEvent(eq("exception_alert"), anyMap())).thenReturn(MessageEnvelope.publicMessage("error"));
         when(configs.renderEvent(eq("geoip_unverifiable"), anyMap()))
                 .thenReturn(MessageEnvelope.publicMessage("retry"));
         when(styles.error(anyString())).thenReturn(Component.text("error"));
@@ -124,22 +123,34 @@ class PlayerEventServiceTest extends ServiceTestBase {
         service.handleGeoIpDecision(
                 loginEvent, "player1", "1.2.3.4", new GeoIpAccessService.Decision(false, "", List.of("CN"), "", true));
 
-        verify(logger).warning(contains("已拒绝（fail-close）"));
-        verify(notifier).event(eq("exception_alert"), any(MessageEnvelope.class));
+        // 2026-12 去重：fail-close 拒绝只发 geoip_unverifiable 一条，不再额外发 exception_alert
+        verify(notifier, never()).event(eq("exception_alert"), any(MessageEnvelope.class));
         verify(notifier).event(eq("geoip_unverifiable"), any(MessageEnvelope.class));
         verify(notifier, never()).event(eq("geoip_block"), any(MessageEnvelope.class));
         verify(loginEvent).disallow(eq(AsyncPlayerPreLoginEvent.Result.KICK_OTHER), any(Component.class));
     }
 
     @Test
-    void handleGeoIpException_logsWarning() {
+    void handleGeoIpException_failOpen_logsWarningAndAlerts() {
         when(server.logger()).thenReturn(logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN"), true));
         when(configs.renderEvent(eq("exception_alert"), anyMap())).thenReturn(MessageEnvelope.publicMessage("error"));
 
         service.handleGeoIpException(new RuntimeException("lookup failed"));
 
         verify(logger).warning(contains("lookup failed"));
         verify(notifier).event(eq("exception_alert"), any(MessageEnvelope.class));
+    }
+
+    @Test
+    void handleGeoIpException_failClose_logsWarningOnly() {
+        when(server.logger()).thenReturn(logger);
+        when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
+
+        service.handleGeoIpException(new RuntimeException("lookup failed"));
+
+        verify(logger).warning(contains("lookup failed"));
+        verifyNoInteractions(notifier);
     }
 
     @Test
@@ -180,7 +191,6 @@ class PlayerEventServiceTest extends ServiceTestBase {
     void handleGeoIpPreLogin_timeout_defaultFailClose_deniesAndAlerts() {
         when(server.logger()).thenReturn(logger);
         when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
-        when(configs.renderEvent(eq("exception_alert"), anyMap())).thenReturn(MessageEnvelope.publicMessage("timeout"));
         when(configs.renderEvent(eq("geoip_unverifiable"), anyMap()))
                 .thenReturn(MessageEnvelope.publicMessage("retry"));
         when(styles.error(anyString())).thenReturn(Component.text("error"));
@@ -190,7 +200,8 @@ class PlayerEventServiceTest extends ServiceTestBase {
 
         verify(logger).warning(contains("超时"));
         verify(logger).warning(contains("已拒绝"));
-        verify(notifier).event(eq("exception_alert"), any(MessageEnvelope.class));
+        // 2026-12 去重：fail-close 拒绝只发 geoip_unverifiable 一条
+        verify(notifier, never()).event(eq("exception_alert"), any(MessageEnvelope.class));
         verify(notifier).event(eq("geoip_unverifiable"), any(MessageEnvelope.class));
         verify(notifier, never()).event(eq("geoip_block"), any(MessageEnvelope.class));
         verify(loginEvent).disallow(eq(AsyncPlayerPreLoginEvent.Result.KICK_OTHER), any(Component.class));
@@ -236,10 +247,9 @@ class PlayerEventServiceTest extends ServiceTestBase {
     }
 
     @Test
-    void handleGeoIpPreLogin_lookupError_defaultFailClose_deniesAndAlerts() {
+    void handleGeoIpPreLogin_lookupError_defaultFailClose_deniesWithSingleNotification() {
         when(server.logger()).thenReturn(logger);
         when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
-        when(configs.renderEvent(eq("exception_alert"), anyMap())).thenReturn(MessageEnvelope.publicMessage("error"));
         when(configs.renderEvent(eq("geoip_unverifiable"), anyMap()))
                 .thenReturn(MessageEnvelope.publicMessage("retry"));
         when(styles.error(anyString())).thenReturn(Component.text("error"));
@@ -249,7 +259,7 @@ class PlayerEventServiceTest extends ServiceTestBase {
         service.handleGeoIpPreLogin(loginEvent, "player1", "1.2.3.4", failed, 1000);
 
         verify(logger).warning(contains("boom"));
-        verify(notifier).event(eq("exception_alert"), any(MessageEnvelope.class));
+        verify(notifier, never()).event(eq("exception_alert"), any(MessageEnvelope.class));
         verify(notifier).event(eq("geoip_unverifiable"), any(MessageEnvelope.class));
         verify(notifier, never()).event(eq("geoip_block"), any(MessageEnvelope.class));
         verify(loginEvent).disallow(eq(AsyncPlayerPreLoginEvent.Result.KICK_OTHER), any(Component.class));
@@ -271,16 +281,16 @@ class PlayerEventServiceTest extends ServiceTestBase {
     }
 
     @Test
-    void handleGeoIpTimeout_logsWarningAndNotifies() {
+    void handleGeoIpTimeout_failClose_logsWarningWithoutExtraAlert() {
         when(server.logger()).thenReturn(logger);
         when(configs.ipWhitelist()).thenReturn(new IpWhitelist(List.of("CN")));
-        when(configs.renderEvent(eq("exception_alert"), anyMap())).thenReturn(MessageEnvelope.publicMessage("timeout"));
 
-        service.handleGeoIpTimeout("player1", "1.2.3.4", 3000);
+        service.handleGeoIpTimeout("player1", "1.2.3.4", 5000);
 
         verify(logger).warning(contains("超时"));
         verify(logger).warning(contains("已拒绝"));
-        verify(notifier).event(eq("exception_alert"), any(MessageEnvelope.class));
+        // fail-close 拒绝的告警由 geoip_unverifiable 单条承担
+        verifyNoInteractions(notifier);
     }
 
     @Test
