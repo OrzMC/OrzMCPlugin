@@ -45,8 +45,8 @@ docker run -p 3000:3000 ghcr.io/... # 具体镜像/参数见 country.is 官网 "
 geoip:
   fail_open: false                      # ← 不动，保持 fail-close
   providers: [countryis, geojs]         # countryis 指向自建时，用 hosts 或反代把 api.country.is 指到自建实例
-  per_provider_timeout_ms: 1200
-  failure_cache_seconds: 30
+  per_provider_timeout_ms: 2000
+  failure_cache_seconds: 5
 ```
 
 > 说明：`providers` 目前只接受内置源名（`countryis` / `geojs` / `ipwhois`），**不支持自定义 URL**。
@@ -60,12 +60,13 @@ geoip:
   fail_open: false
   # 机房到哪家通就把哪家放前面；ipwho.is 免费额度有限，需要时再加
   providers: [geojs, countryis, ipwhois]
-  per_provider_timeout_ms: 2000   # 若网络"可达但慢"，可放宽到 2000（仍须 < 3000 决策窗）
+  per_provider_timeout_ms: 2000   # 默认值：冷连接实测 0.7~1.0s，1.2s 没有余量
 ```
 
-- `per_provider_timeout_ms` 上限受登录决策窗约束：**必须 < 3000ms**，启动健康检查会校验；
-  总预算 = 决策窗 3s − 400ms，超时留太久等于只试一家就耗尽预算。
-- `failure_cache_seconds`（默认 30s）只影响"失败后多久重试"，与是否放行无关；抖动严重时可调到 10~15s。
+- `per_provider_timeout_ms` 上限受登录决策窗约束：**1~2500ms**，启动健康检查会校验；
+  总预算 = 决策窗 5s − 400ms，超时留太久等于一条源就耗尽预算。
+- `failure_cache_seconds`（默认 5s）只影响“失败后多久重试”，与是否放行无关；抖动严重时可调到 10~15s。
+- 成功与失败都打日志（成功即使主源命中也会打 INFO），可直接统计成功率。
 
 ## 4. 个别 IP 就是查不到国家码（不是网络问题）
 
@@ -78,10 +79,18 @@ geoip:
 
 ## 5. 观测：怎么知道兜底在工作
 
-成功兜底（主源失败、次源命中）会打 INFO：
+主源命中与兜底命中都会打 INFO（2026-12 起成功不再只打 FINE）：
 
 ```
-[geoip] 1.2.3.4 → CN（主源失败，兜底源 geojs，180ms）
+[geoip] 1.2.3.4 → CN（countryis，820ms）
+[geoip] 1.2.3.4 → CN（主源失败，兜底源 geojs，1963ms）
 ```
 
-全失败会打 WARN 并带**逐条**原因（哪家超时、哪家 5xx、哪家空国家码），可直接据此决定第 2/3 节怎么调。
+全失败会打 WARN 并带**逐条**原因（哪家超时、哪家 5xx、哪家空国家码），可直接据此决定第 2/3 节怎么调，例如：
+
+```
+[geoip] 1.2.3.4 解析失败（按 fail-close 拒绝）: countryis: timeout(2150ms 单源硬上限：DNS 或连接建立卡死); geojs: HttpConnectTimeoutException(HTTP connect timed out)
+```
+
+`单源硬上限` 措辞的意思是：该源连 DNS 解析/连接建立都没在预算内完成（不是“对端返回慢”）。
+同一源连续失败 2 次后会被熔断 1 分钟（排到链尾），日志里能看到兜底源变成主源。

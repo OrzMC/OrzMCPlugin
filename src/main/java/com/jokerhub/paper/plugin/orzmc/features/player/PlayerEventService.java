@@ -61,15 +61,11 @@ public final class PlayerEventService {
 
     public void handleGeoIpDecision(
             AsyncPlayerPreLoginEvent event, String playerName, String ipAddress, GeoIpAccessService.Decision decision) {
-        // 上游查询失败/无法定位国家码 → 无论放行还是拒绝都告警管理员（区分放行/拒绝措辞）
-        if (decision.lookupFailed()) {
-            handleGeoIpLookupFailure(
-                    playerName,
-                    ipAddress,
-                    outcomeText(
-                            decision.allowed()
-                                    ? MessageKeys.GEOIP_OUTCOME_ALLOWED_FAILOPEN
-                                    : MessageKeys.GEOIP_OUTCOME_DENIED_FAILCLOSE));
+        // 上游查询失败但**放行**（fail-open）→ 必须告警管理员：「地区未验证就进来了」是安全信号。
+        // 而 fail-close 拒绝的路径只发 geoip_unverifiable 一条（2026-12 去重：此前 exception_alert +
+        // geoip_unverifiable 双发，同一次失败在群里报两遍）。
+        if (decision.lookupFailed() && decision.allowed()) {
+            handleGeoIpLookupFailure(playerName, ipAddress, outcomeText(MessageKeys.GEOIP_OUTCOME_ALLOWED_FAILOPEN));
         }
         if (decision.allowed()) {
             return;
@@ -122,7 +118,8 @@ public final class PlayerEventService {
     public void handleGeoIpException(Throwable e) {
         sendGeoIpAlert(
                 i18n.msg(i18n.langFor(), MessageKeys.GEOIP_ALERT_EXCEPTION, Map.of("detail", e.toString())),
-                ExceptionFormatter.summarize(e));
+                ExceptionFormatter.summarize(e),
+                failOpen());
     }
 
     /**
@@ -130,7 +127,8 @@ public final class PlayerEventService {
      *
      * <p>在异步的 AsyncPlayerPreLoginEvent 处理器内调用：只阻塞当前 netty 线程，
      * 不会阻塞主线程。超时/中断/异常按 {@code geoip.fail_open} 策略处理（默认 fail-close
-     * 拒绝进入，可配置 fail-open 放行），两种情况都告警到日志与群。</p>
+     * 拒绝进入，可配置 fail-open 放行）。两种情况都会写 WARN 日志；告警只发一条
+     * （fail-close 由 {@code geoip_unverifiable} 承担，fail-open 由 {@code exception_alert} 承担）。</p>
      *
      * @param decisionFuture GeoIP 查询的异步结果
      * @param timeoutMs 阻塞等待上限，超过则按超时处理
@@ -184,7 +182,8 @@ public final class PlayerEventService {
                                 playerName,
                                 "ip",
                                 ipAddress)),
-                "geoip lookup timeout");
+                "geoip lookup timeout",
+                failOpen());
     }
 
     /**
@@ -200,7 +199,8 @@ public final class PlayerEventService {
                         i18n.langFor(),
                         MessageKeys.GEOIP_ALERT_LOOKUP_FAILED,
                         Map.of("outcome", outcome, "player", playerName, "ip", ipAddress)),
-                "geoip lookup failed");
+                "geoip lookup failed",
+                true);
     }
 
     /** fail-close 拦截：GeoIP 无法验证地区（超时/中断/查询失败）时拒绝进入并渲染 geoip_unverifiable，提示玩家重试。 */
@@ -228,10 +228,16 @@ public final class PlayerEventService {
         return configs.ipWhitelist().failOpen();
     }
 
-    /** 统一的 GeoIP 异常告警：写日志并路由 {@code exception_alert}（PRIVATE → 管理员私信）。 */
-    private void sendGeoIpAlert(String message, String stackSummary) {
+    /**
+     * 统一日志：永远写 WARN（含逐条失败原因，日志就是排障现场）；{@code notifyAdmin} 决定是否额外
+     * 私信/群告警（fail-close 拒绝时由 {@code geoip_unverifiable} 单条承担，不重复发）。
+     */
+    private void sendGeoIpAlert(String message, String stackSummary, boolean notifyAdmin) {
         server.logger().warning(message);
-        // 限频只抑制私信：上游故障时避免每次登录都打扰管理员，日志始终保留完整现场
+        if (!notifyAdmin) {
+            return;
+        }
+        // 限频只抑制告警：上游故障时避免每次登录都打扰管理员，日志始终保留完整现场
         if (!throttledNotifier.shouldRun(GEOIP_ALERT_THROTTLE_KEY, GEOIP_ALERT_THROTTLE_MS)) {
             return;
         }
