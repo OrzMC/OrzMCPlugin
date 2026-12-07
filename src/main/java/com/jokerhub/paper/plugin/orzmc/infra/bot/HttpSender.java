@@ -29,6 +29,28 @@ final class HttpSender {
     private static final Gson GSON = new Gson();
     private static final int MAX_HTTP_IN_FLIGHT = 32;
 
+    /**
+     * EasyBot 服务端调用消息平台的最长等待窗口（官方口径：单发约 15s、批量约 30s）。
+     *
+     * <p>客户端超时预算**低于**该窗口时，服务端还在处理我们就已判超时，重试打到同一 Idempotency-Key
+     * 上会得到 409（进行中/已受理），而消息实际上已经送达——日志里于是就出现「批量发送失败: 409」
+     * 但群里已经收到（2026-12-07 测试服实测：2 个 target 批量耗时 2.7s，配置 3s 超时 + 看门狗 4s）。
+     * 因此把生效超时不短于网关窗口：配置得更小只会制造假失败。</p>
+     */
+    private static final Duration GATEWAY_SINGLE_WINDOW = Duration.ofSeconds(15);
+
+    private static final Duration GATEWAY_BATCH_WINDOW = Duration.ofSeconds(30);
+
+    /** 单次请求的投递结果分类。 */
+    enum SendOutcome {
+        /** 2xx：网关已受理。 */
+        SUCCESS,
+        /** 409：同一 Idempotency-Key 的请求仍在处理中（或已受理）——结果不确定，但不是失败。 */
+        INDETERMINATE,
+        /** 其它状态码：真失败。 */
+        FAILURE
+    }
+
     private final ServerLogger logger;
     private final ThrottledLogger throttledLogger;
     private final HealthRegistry healthRegistry;
@@ -72,12 +94,18 @@ final class HttpSender {
                             json,
                             headers,
                             Duration.ofSeconds(cfg.httpConnectTimeoutSec() <= 0 ? 3 : cfg.httpConnectTimeoutSec()),
-                            Duration.ofSeconds(cfg.httpRequestTimeoutSec() <= 0 ? 3 : cfg.httpRequestTimeoutSec()),
+                            effectiveRequestTimeout(cfg.httpRequestTimeoutSec(), GATEWAY_SINGLE_WINDOW),
                             Math.max(0, cfg.httpMaxRetries()))
                     .thenAccept(response -> {
-                        if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                        SendOutcome outcome = classify(response.statusCode());
+                        if (outcome == SendOutcome.SUCCESS) {
                             // 单发成功：清除上一次批量投递的失败状态，避免 /bot 展示陈旧失败
                             healthRegistry.setDelivery(HEALTH_KEY, 0, 0, List.of());
+                            completeHttpRequest(null);
+                        } else if (outcome == SendOutcome.INDETERMINATE) {
+                            throttledLogger.warning(
+                                    "easybot-http-indeterminate",
+                                    "EasyBot 返回 409（同一请求仍在处理/已受理），投递结果以网关为准: target=" + target);
                             completeHttpRequest(null);
                         } else {
                             String error = "HTTP " + response.statusCode() + ": " + limitError(response.body());
@@ -134,11 +162,17 @@ final class HttpSender {
                                 json,
                                 headers,
                                 Duration.ofSeconds(cfg.httpConnectTimeoutSec() <= 0 ? 3 : cfg.httpConnectTimeoutSec()),
-                                Duration.ofSeconds(cfg.httpRequestTimeoutSec() <= 0 ? 3 : cfg.httpRequestTimeoutSec()),
+                                effectiveRequestTimeout(cfg.httpRequestTimeoutSec(), GATEWAY_BATCH_WINDOW),
                                 Math.max(0, cfg.httpMaxRetries()))
                         .thenAccept(response -> {
-                            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                            SendOutcome outcome = classify(response.statusCode());
+                            if (outcome == SendOutcome.SUCCESS) {
                                 recordBatchResultFailures(response.body());
+                                completeHttpRequest(null);
+                            } else if (outcome == SendOutcome.INDETERMINATE) {
+                                throttledLogger.warning(
+                                        "easybot-http-indeterminate",
+                                        "EasyBot 返回 409（同一请求仍在处理/已受理），投递结果以网关为准: targets=" + targets.size());
                                 completeHttpRequest(null);
                             } else {
                                 String error = "HTTP " + response.statusCode() + ": " + limitError(response.body());
@@ -164,6 +198,25 @@ final class HttpSender {
     /** 单条消息发往单个 target（供入站 sink 回复用）。 */
     void sendMessage(EasyBotConfig cfg, String target, String message) {
         sendToTarget(cfg, target, message);
+    }
+
+    /**
+     * 生效请求超时：不短于网关的服务端窗口（配置更小只会制造「已送达却报失败」）。
+     *
+     * @param configuredSeconds easybot.yml 的 {@code http_request_timeout_seconds}（≤0 按 3s）
+     * @param gatewayWindow 该端点对应的网关服务端等待窗口（单发 15s / 批量 30s）
+     */
+    static Duration effectiveRequestTimeout(int configuredSeconds, Duration gatewayWindow) {
+        Duration configured = Duration.ofSeconds(configuredSeconds <= 0 ? 3 : configuredSeconds);
+        return configured.compareTo(gatewayWindow) >= 0 ? configured : gatewayWindow;
+    }
+
+    /** 投递结果分类：2xx 成功；409（幂等进行中/已受理）不确定；其它失败。 */
+    static SendOutcome classify(int statusCode) {
+        if (statusCode >= 200 && statusCode < 300) {
+            return SendOutcome.SUCCESS;
+        }
+        return statusCode == 409 ? SendOutcome.INDETERMINATE : SendOutcome.FAILURE;
     }
 
     /**

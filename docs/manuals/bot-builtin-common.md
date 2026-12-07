@@ -14,7 +14,7 @@
 
 | 通道 | 会话值 | 适用 |
 |------|--------|------|
-| `easybot`（默认） | EasyBot 后台「会话 key」（`qq:conv_xxx`） | 已部署 EasyBot；见 bot-easybot |
+| `easybot`（默认） | EasyBot Target：`<bot_id>:<chatId>`（首段是 bot 实例 id，单实例默认等于平台名） | 已部署 EasyBot；见 bot-easybot |
 | `builtin` | **平台原生标识**：`<platform>:group:<群标识>` / `<platform>:user:<用户标识>` | 免网关直连；本骨架 |
 
 三类绑定会话（`im_bindings.yml` 的 `sessions.<平台>.*`）：

@@ -339,15 +339,16 @@ log_throttle_ms: 5000
 platforms:
   qq:
     enabled: false
-    admin_group: 'qq:conv_xxxxxxxx'
+    # target = <bot_id>:<chatId>（EasyBot 多机器人：首段是 bot 实例 id，单实例默认等于平台名）
+    admin_group: 'qq_orzmc:group:A57A920F20FC85C8'
     player_group: ''
-    admin_dm: 'qq:conv_yyyyyyyy'
+    admin_dm: 'qq_orzmc:user:6BF17CB596BF1D34'
 ```
 
 > 业务层 bot 参数（`cmd_prompt_char` / `discord_server_link` / `qq_group_id`）权威在 config.yml `bot:` 段。
 
 - 支持多平台：QQ / Discord / Telegram / 飞书
-- 各平台独立配置消息路由（admin_group / player_group / admin_dm）
+- 各平台独立配置消息路由（admin_group / player_group / admin_dm），target 格式 `<bot_id>:<chatId>`（EasyBot 0.0.44+ 多机器人下首段是 bot 实例 id）
 - `player_group` 留空时 PUBLIC 消息自动降级到 `admin_group`
 - 全局开关自动检测：任一平台 `enabled=true` 即激活连接
 - WebSocket 使用 PING/PONG 帧检测存活，无需应用层心跳

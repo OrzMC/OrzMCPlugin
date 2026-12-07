@@ -63,16 +63,63 @@ public final class ImMessageRouter {
     /**
      * 入站会话门槛（fail-closed）：仅来源会话 ∈ {adminGroup, playerGroup, adminDm} 且该会话启用才放行。
      *
-     * <p>EasyBotDriver（easybot.yml platforms）与 BuiltinDriver（im_bindings.yml）共用同一判定，
-     * target 与会话值为平台前缀后的 target 字符串（如 {@code qq:group:<openid>}）。空会话（未绑定/未配置）
-     * 一律拒绝——未绑定会话的提示只进控制台日志（D11），不向陌生会话回消息。</p>
+     * <p>BuiltinDriver（im_bindings.yml）用本重载：target 与会话值都是平台原生标识（{@code group:<chatId>}），
+     * 直接逐字相等。</p>
      */
     public static boolean isInboundAllowed(ImConversation conversation, String target) {
+        return isInboundAllowed(conversation, target, null);
+    }
+
+    /**
+     * 入站会话门槛（EasyBotDriver）：target 形如 {@code <routingId>:<chatId>}。
+     *
+     * <p>{@code routingId} 是 **bot 实例 id**（EasyBot 0.0.44+ 多机器人路由身份，RFC-0002），
+     * 不再是 transport 平台名；单实例部署时 {@code id == platform}，老配置不受影响。</p>
+     *
+     * <p>配置值与事件 target 的匹配规则（chatId 部分必须逐字节相等）：</p>
+     * <ul>
+     *   <li>完全相等 → 放行（推荐写法：配置里直接写 bot id）；</li>
+     *   <li>配置写成平台名、事件首段是 bot id → 放行。理由：网关对「平台名首段」本来就会自动解析到该平台**唯一**
+     *       实例（{@code resolve_target_bot_id}），两种写法在单实例下等价；且事件能送到本插件，说明 API Key 已被
+     *       授权该 {@code bot_id × chatId}，回包用事件里的 bot id 不会越权。</li>
+     *   <li>首段是另一个 bot id → 拒绝（多实例下两个 bot 是不同会话，不得串用）。</li>
+     * </ul>
+     */
+    public static boolean isInboundAllowed(ImConversation conversation, String target, String platform) {
         if (conversation == null || !conversation.enabled() || target == null) {
             return false;
         }
-        return target.equals(conversation.adminGroup())
-                || target.equals(conversation.playerGroup())
-                || target.equals(conversation.adminDm());
+        return matchesTarget(conversation.adminGroup(), target, platform)
+                || matchesTarget(conversation.playerGroup(), target, platform)
+                || matchesTarget(conversation.adminDm(), target, platform);
+    }
+
+    private static boolean matchesTarget(String configured, String target, String platform) {
+        if (configured == null || configured.isEmpty()) {
+            return false;
+        }
+        if (configured.equals(target)) {
+            return true;
+        }
+        int targetColon = target.indexOf(':');
+        if (targetColon <= 0) {
+            return false;
+        }
+        String targetChat = target.substring(targetColon); // 含前导冒号
+        String targetBot = target.substring(0, targetColon);
+        int configuredColon = configured.indexOf(':');
+        if (configuredColon <= 0) {
+            return false;
+        }
+        // chatId 大小写敏感（QQ openid 就是大写十六进制）；bot id / 平台名大小写不敏感
+        if (!configured.substring(configuredColon).equals(targetChat)) {
+            return false;
+        }
+        String configuredBot = configured.substring(0, configuredColon);
+        if (configuredBot.equalsIgnoreCase(targetBot)) {
+            return true;
+        }
+        // 旧写法：配置里写平台名前缀（网关对「平台名首段」按唯一实例解析）
+        return platform != null && !platform.isEmpty() && configuredBot.equalsIgnoreCase(platform);
     }
 }

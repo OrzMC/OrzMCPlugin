@@ -33,6 +33,11 @@ api_key: ''
 #  需要启用哪个平台，就把对应 enabled 改为 true 并填入正确的 target
 #  player_group 留空时 → PUBLIC 消息自动降级到 admin_group
 #  扩展平台只需在此加配置段，零代码改动
+#
+#  ⚠️ target 格式是 '<bot_id>:<chatId>'：首段是 EasyBot 的 **bot 实例 id**（后台 Bots 页 / bots.yaml 的 id），
+#     不是平台名。EasyBot 0.0.44+ 支持同平台多机器人（RFC-0002），bot id 成为路由身份；
+#     单实例且 id 与平台名相同（旧默认）时，写成 'qq:xxx' 仍能自动解析，但显式写 bot id 最稳。
+#     chatId 是平台可直接投递的会话标识（QQ 为群/用户 OpenID，Telegram 为 ChatID …）。
 # ===========================================================================
 platforms:
   # ===== Discord =====
@@ -59,7 +64,7 @@ platforms:
   qq:
     # 启用此平台（false 则不收不发）
     enabled: false
-    # 管理会话 key（从 EasyBot 后台会话管理复制）
+    # 管理会话 target（后台「Bots」页的 bot 实例 id + 会话 id）
     admin_group: 'qq:conv_xxxxxxxx'
     # 玩家群 — PUBLIC 默认目标（留空则降级 admin_group）
     player_group: ''

@@ -31,6 +31,7 @@
 | [依赖安全告警处置](dev/dependency-security-alerts.md) | Dependabot 红作业根因（残留 `pom.xml` manifest）、7 条告警的处置结论与复核条件 | docs/dev/ |
 | [QQ 被动回复窗口越界](dev/qq-passive-reply-expiry.md) | `$b`/`$o` 完成通知丢失的根因（`40034005`）、双层修复与「长任务不走被动回复」红线 | docs/dev/ |
 | [IM 入站断流排查](dev/im-inbound-stall.md) | 内置长连接「出站正常、入站零帧」的判读口径（issue #616）、插件侧诊断与三条宿主实验 runbook | docs/dev/ |
+| [EasyBot 多机器人的 target](dev/easybot-multi-bot-target.md) | EasyBot 0.0.44+ 把 target 首段从平台名改成 bot 实例 id：群回复/`$` 指令全部失效的现场证据、网关契约与修复口径 | docs/dev/ |
 | 包级 javadoc（`package-info.java`） | 逐包职责/关键类型/依赖方向，定位最快入口 | src/ |
 
 ### 🧪 测试 / 质量
