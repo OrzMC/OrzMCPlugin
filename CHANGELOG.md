@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### 🐛 修复
+- **EasyBot 多机器人（0.0.44+）下群消息回复／`$` 指令全部失效**：EasyBot 把 bot 实例提升为路由身份后，
+  target 首段从「平台名」变成 **bot 实例 id**（如 `qq_orzmc`），而插件仍用事件的 `platform` 拼回复目标 →
+  - 入站门槛把合法消息当陌生会话丢弃：`EasyBot 忽略未授权会话消息: platform=qq, target=qq:A57A…`
+    （配置里写的是 `qq_orzmc:A57A…`），群里发 `$h` 完全没回应；
+  - 即使放行，回复也会发到 `qq:<chat>`，同平台多个 bot 时网关返回 400（`target 首段必须是 bot id`）。
+  现在回复目标改为 `事件 bot_id:chat_id`（老网关无 `bot_id` 时回退平台名，单实例行为不变），入站门槛同时认
+  「配置写平台名 / 事件写 bot id」两种等价写法（chatId 仍逐字节比对，另一个 bot id 一律拒绝）。
+  配置健康检查也不再要求 target 首段必须是平台名（改为校验 bot id 形态 + 提示「首段写成了其它平台名」）。
+  手册与示例配置同步改为 `<bot_id>:<chatId>`；排查记录见 `docs/dev/easybot-multi-bot-target.md`。
+
 ## [1.0.31] - 2026-12-02
 
 > **升级须知（1.0.31）**

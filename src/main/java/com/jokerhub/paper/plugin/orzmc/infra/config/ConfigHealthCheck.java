@@ -2,6 +2,7 @@ package com.jokerhub.paper.plugin.orzmc.infra.config;
 
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.ChatConfig;
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.CommandPolicies;
+import com.jokerhub.paper.plugin.orzmc.infra.config.configs.EasyBotConfig;
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.ExploitHardeningConfig;
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.ImGatewayConfig;
 import com.jokerhub.paper.plugin.orzmc.infra.config.configs.IpWhitelist;
@@ -310,7 +311,7 @@ public final class ConfigHealthCheck {
                             issues.add("建议: easybot.platforms." + key + ".admin_dm 未配置，PRIVATE 告警将无法发送");
                         }
                     }
-                    validateAdminGroup(adminGroup, platform, "easybot.platforms." + key, issues);
+                    validateTargetValue(adminGroup, "admin_group", platform, "easybot.platforms." + key, issues);
                 }
                 String platform = key.trim().toLowerCase(Locale.ROOT);
                 validateTarget(sec, "player_group", platform, "easybot.platforms." + key, issues);
@@ -357,22 +358,30 @@ public final class ConfigHealthCheck {
         validateTargetValue(target, field, platform, path, issues);
     }
 
+    /**
+     * 校验一个 target 值：{@code <bot_id>:<chatId>}。
+     *
+     * <p>EasyBot 0.0.44+ 把 bot 实例提升为路由身份（RFC-0002）：target 首段是 **bot id**，
+     * 单实例部署时 {@code id == platform}，所以旧写法仍合法。因此不再要求首段必须是本平台名，
+     * 只校验形态（{@code [A-Za-z0-9_-]{1,32}} + 非空 chatId），并对「首段写了其它平台名」这种典型配错给建议。</p>
+     */
     private static void validateTargetValue(
             String target, String field, String platform, String path, List<String> issues) {
         if (target.isEmpty()) return;
-        if (!target.startsWith(platform + ":") || target.length() == platform.length() + 1) {
-            issues.add("格式: " + path + "." + field + " 需为 '" + platform + ":chatId' 格式");
+        String label = path + "." + field;
+        int colon = target.indexOf(':');
+        if (colon <= 0 || colon == target.length() - 1) {
+            issues.add("格式: " + label + " 需为 '<bot_id>:<chatId>' 格式（首段是 EasyBot bot 实例 id）");
+            return;
         }
-    }
-
-    private static void validateAdminGroup(String target, String platform, String path, List<String> issues) {
-        if (target.isEmpty()) return;
-        if (!target.contains(":")) {
-            issues.add("格式: " + path + ".admin_group 需为 'platform:chatId' 格式");
-        } else if (!target.startsWith(platform + ":")) {
-            issues.add("格式: " + path + ".admin_group 平台前缀应为 '" + platform + ":'");
-        } else if (target.length() == platform.length() + 1) {
-            issues.add("格式: " + path + ".admin_group 需为 '" + platform + ":chatId' 格式");
+        String routingId = target.substring(0, colon);
+        if (!EasyBotConfig.isValidRoutingId(routingId)) {
+            issues.add("格式: " + label + " 首段不是合法的 bot id（仅字母/数字/下划线/短横，≤32 字符）");
+            return;
+        }
+        if (EasyBotConfig.isOtherPlatformName(routingId, platform)) {
+            issues.add("格式: " + label + " 首段 '" + routingId + "' 是其它平台名；EasyBot 的 target 首段应为 bot 实例 id（如 '" + platform
+                    + "' 或 '<平台>_<名称>'）");
         }
     }
 

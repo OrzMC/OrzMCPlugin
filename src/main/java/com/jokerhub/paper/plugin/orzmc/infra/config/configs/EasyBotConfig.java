@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.bukkit.configuration.ConfigurationSection;
 
 /**
@@ -36,6 +37,47 @@ public record EasyBotConfig(
      */
     public boolean enabled() {
         return platforms.values().stream().anyMatch(PlatformEntry::enabled);
+    }
+
+    /** EasyBot 内置平台（transport）名，用于识别「首段写成了别的平台」这类配置错误。 */
+    private static final Set<String> KNOWN_PLATFORMS = Set.of("qq", "telegram", "discord", "feishu", "wechat");
+
+    /** EasyBot bot 实例 id 的长度上限（与网关 {@code MAX_PLATFORM_LENGTH} 一致）。 */
+    private static final int MAX_ROUTING_ID_LENGTH = 32;
+
+    /**
+     * 是否是合法的 EasyBot bot 实例 id（target 首段）。
+     *
+     * <p>网关规则见 RFC-0002 §4.1：{@code [A-Za-z0-9_-]{1,32}}，禁 {@code :} / 空白 / 路径分隔符。
+     * 单实例部署的默认 bot {@code id == platform}，所以旧配置（{@code qq:chat}）同样合法。</p>
+     */
+    public static boolean isValidRoutingId(String value) {
+        if (value == null || value.isEmpty() || value.length() > MAX_ROUTING_ID_LENGTH) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            boolean ok =
+                    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * target 首段是否写成了**别的平台名**（如 {@code platforms.qq.admin_group: 'discord:123'}）。
+     *
+     * <p>bot id 允许任意 {@code [A-Za-z0-9_-]} 组合，唯独「恰好等于其它平台名」几乎必然是配置错误，
+     * 因此只对这一形态提示，不再要求首段必须是本平台名（多机器人下它是 bot id，见 RFC-0002）。</p>
+     */
+    public static boolean isOtherPlatformName(String segment, String platform) {
+        if (segment == null || platform == null) {
+            return false;
+        }
+        String normalized = segment.toLowerCase(Locale.ROOT);
+        return KNOWN_PLATFORMS.contains(normalized) && !normalized.equals(platform.toLowerCase(Locale.ROOT));
     }
 
     /** Values that require a new WebSocket client when changed by config reload. */

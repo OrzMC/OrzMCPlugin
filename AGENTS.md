@@ -154,6 +154,12 @@ OrzMC/
 - **命令触发的通知只回来源会话，禁止用 `notifier` 全局广播**（2026-11 实测串台）：`notifier.event` 的 PUBLIC
   是「所有已绑定公开会话」——飞书群发 `$b` 会把完成通知同时发到 QQ 群。要保送达请用平台层手段
   （QQ 的窗口预判/主动兜底），不要用广播换可用性。
+- **EasyBot 的 target 首段是 bot 实例 id，不是平台名**（2026-12-07 多机器人事故）：EasyBot 0.0.44+ 起
+  `target = <bot_id>:<chatId>`（`bots.yaml` 的 id，如 `qq_orzmc`），入站事件的 `platform` 只是 transport 类型。
+  回复目标必须用事件的 `bot_id` 拼（缺失才回退平台名），**不要再写 `platform + ":" + chat_id`**——否则多机器人
+  部署下入站门槛把合法消息判成陌生会话（`忽略未授权会话消息: target=qq:…`）、群指令与通知全部失效。
+  配置检查同理：`easybot.platforms.<平台>.*` 的 target 首段允许 bot id（只有写了「其它平台名」才提示）。
+  详见 `docs/dev/easybot-multi-bot-target.md`。
 
 ### 测试强度（变异测试，2026-11）
 

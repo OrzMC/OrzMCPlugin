@@ -25,13 +25,13 @@ PUBLIC/PRIVATE 路由、群主/管理员判定（平台官方数据，不配置 
 |---|---|---|
 | 部署形态 | 需常驻网关进程 + 管理后台 + 网关数据库 | 零外部进程，随插件起停 |
 | 支持平台 | QQ / Telegram / Discord / 飞书 / **微信** | QQ / 飞书 / Telegram / Discord（**无微信**，设计即移出） |
-| 会话值 | 网关后台分配的「会话 key」（`qq:conv_xxx`） | 平台原生标识（`group:<群ID>` / `user:<用户ID>`） |
-| 会话 ID 获取 | 后台点选复制，无需发现 | D11 自动发现（控制台日志 + `status` 候选）→ `/config im bind` 绑定 |
+| 会话值 | 网关 Target：`<bot_id>:<chatId>`（首段是 bot 实例 id，单实例默认等于平台名） | 平台原生标识（`group:<群ID>` / `user:<用户ID>`） |
+| 会话 ID 获取 | 后台 Bots/会话页点选复制，无需发现 | D11 自动发现（控制台日志 + `status` 候选）→ `/config im bind` 绑定 |
 | 消息类型 | 网关支持媒体 / 富文本（`parse_mode` markdown / html / none） | **仅纯文本**（D6）；媒体、富文本、批量发送均不支持 |
 | 出站可靠性 | HTTP 重试（`http_max_retries: 3`）+ 网关侧投递对账 / 幂等持久化（D8） | **尽力一次不重试**（D7），失败只走健康告警 |
 | 连接管理 | 插件只维护到网关的一条 WS（`WebSocketLifecycle` 按 fingerprint reconcile） | 每平台自管 Token 刷新 + 指数退避重连（`ReconnectingGateway`，参数代码内置） |
 | 网络代理（D13） | 插件只需连到本地/内网网关；TG/DC 出墙由网关侧解决 | 插件按平台配 `proxy`（顶层全局兜底 + `platforms.<id>.proxy` 覆盖） |
-| 配置 | `easybot.yml`：连接地址、`api_key`、各平台会话 key | `im.yml`：backend + 平台凭据 + proxy；`im_bindings.yml`：会话绑定 |
+| 配置 | `easybot.yml`：连接地址、`api_key`、各平台 Target（`<bot_id>:<chatId>`） | `im.yml`：backend + 平台凭据 + proxy；`im_bindings.yml`：会话绑定 |
 | 配置生效 | `/orzmc config reload` 触发 WS reconcile 重建 | backend / 凭据按手册**需重启**；裸 `/orzmc config reload` 会 reconcile 平台槽（`/config reload im` 只重载文件不重建通道） |
 | 健康 / 诊断 | `/bot`（`enabled` / `http` / `ws` 三态，key=`easybot`） | `/config im status`（`builtin.<平台>` key + 绑定 + 未绑定候选） |
 | 首次接入引导 | 后台创建 API Key + 会话 | `/config im setup` checklist + 自动发现候选 |
@@ -87,7 +87,7 @@ PUBLIC/PRIVATE 路由、群主/管理员判定（平台官方数据，不配置 
 
 1. **不能并行 / 灰度**：`backend` 全局二选一，无平台级混合（D1）；
 2. **无自动回退**：builtin 启动失败 = 停群功能 + 日志/`/bot` 告警，等管理员处理（D3）——不会悄悄退回 EasyBot；
-3. **会话值不同，必须重新绑定**：EasyBot 用 `qq:conv_xxx`，builtin 用平台原生 ID，切后按新通道 `im_bindings.yml` 重新 bind（`/config im bind`）；
+3. **会话值不同，必须重新绑定**：EasyBot 用 `<bot_id>:<chatId>`（如 `qq_orzmc:A57A…`；单实例且 bot id == 平台名时旧写法 `qq:xxx` 仍可用），builtin 用平台原生 ID，切后按新通道 `im_bindings.yml` 重新 bind（`/config im bind`）；
 4. **生效方式**：backend 切换必须重启（driver 在启动时选定）；凭据 / 代理变更按手册口径重启。
 
 ## 6. 选型速查
