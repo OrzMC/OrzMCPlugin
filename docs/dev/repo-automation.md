@@ -75,7 +75,7 @@ gh pr merge <n> --squash --admin
 | 层 | 位置 | 作用 |
 |---|---|---|
 | 分组 | `.github/dependabot.yml` | 同生态 minor/patch → 一个分组 PR（`gradle-minor-patch` / `actions-minor-patch`）；major 逐个单列；security 单独分组（`applies-to: security-updates`）；`cooldown` 7 天（Gradle 额外 major 14 天）避开上游刚发布就回滚的窗口 |
-| 自动合并 | `.github/workflows/dependabot-merge.yml` | `workflow_run`（`Pull Request Build Check` 整跑成功）后，对**标题含 `minor-patch`** 的 dependabot PR 显式 `gh pr merge --squash` |
+| 自动合并 | `.github/workflows/dependabot-merge.yml` | `workflow_run`（`Pull Request Build Check` 整跑成功）后，对**标题含 `minor-patch`** 的 dependabot PR 显式 `gh pr merge --squash --delete-branch` |
 
 **为什么不用 `gh pr merge --auto`**：Actions 内的 `GITHUB_TOKEN` 无法 enable auto-merge（实测），
 所以改成「CI 整跑成功 → 显式合并」，用 `workflow_run` 而非 `pull_request` 是因为需要
@@ -127,6 +127,11 @@ gh api -X PUT repos/OrzMC/OrzMCPlugin/branches/develop/protection/required_pull_
   排查命令：`gh run view <dependabot-merge run id> --log | grep 作者`。
 - **合并前 head 核验**：`workflow_run.head_sha` 与 `gh pr view --json headRefOid` 不一致时跳过，
   避免「旧 run 绿了 → 合并了更新的提交」。
+- **合并必须带 `--delete-branch`**（2026-12-07 实测）：仓库其它 PR 靠 GitHub「合并后自动删 head 分支」收尾，
+  但 dependabot 的分支**不会**被那条设置删掉 → #648 自动合并后远端残留一条
+  `dependabot/gradle/gradle-minor-patch-*` 孤儿分支，需人工 `git push origin --delete`。
+  删分支是收尾动作，**失败不应把「已合并」判成失败**：workflow 里先兜住非零退出码记 warning，
+  再回查 `gh pr view --json state`，只有 `state != MERGED` 才 `exit 1`。
 - **`dependabot.yml` 写错会静默停更**（2026-11-11 实测）：非法字段不会报在 Actions 里，而是把默认分支
   上一个叫 `.github/dependabot.yml` 的 check run 变红，Dependabot **不再开任何版本更新 PR**。
   排查命令：`gh api repos/<owner>/<repo>/commits/<sha>/check-runs --jq '.check_runs[]|select(.name==".github/dependabot.yml")|.output.summary'`。

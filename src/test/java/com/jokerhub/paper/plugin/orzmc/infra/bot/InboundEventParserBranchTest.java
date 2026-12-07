@@ -43,16 +43,21 @@ class InboundEventParserBranchTest {
     private HttpSender httpSender;
     private WebSocketLifecycle wsLifecycle;
     private MessageFormatter formatter;
+    private YamlConfiguration config;
 
     @BeforeEach
     void setUp() {
-        YamlConfiguration config = new YamlConfiguration();
+        config = new YamlConfiguration();
         config.set("platforms.qq.enabled", true);
         config.set("platforms.qq.admin_group", "qq:admin-chat");
         config.set("platforms.qq.player_group", "qq:player-chat");
         config.set("platforms.qq.admin_dm", "qq:admin-dm");
         config.set("platforms.discord.enabled", false);
+        initParser();
+    }
 
+    /** 用当前 {@link #config} 重建 parser（改配置的用例先改 config 再调本方法）。 */
+    private void initParser() {
         ConfigService configService = mock(ConfigService.class);
         when(configService.getConfig("easybot")).thenReturn(config);
 
@@ -81,6 +86,14 @@ class InboundEventParserBranchTest {
                 {"type":"event","event":"message.inbound",
                  "data":{"platform":"%s","chat_id":"%s","text":"%s","sender":{"role":"%s","nickname":"小明"}}}
                 """.formatted(platform, chatId, text, role);
+    }
+
+    /** 带 bot 实例 id 的入站事件（EasyBot 0.0.44+ 多机器人；{@code botIdKey} 为 {@code bot_id} 或 {@code botId}）。 */
+    private static String eventWithBot(String botIdKey, String botId, String platform, String chatId, String text) {
+        return """
+                {"type":"event","event":"message.inbound",
+                 "data":{"platform":"%s","%s":"%s","chat_id":"%s","text":"%s","sender":{"role":"Owner"}}}
+                """.formatted(platform, botIdKey, botId, chatId, text);
     }
 
     // ---------------------------------------------------------------- 帧级丢弃
@@ -300,5 +313,62 @@ class InboundEventParserBranchTest {
 
         // 解析异常不冒泡到调用方（分支由 catch 覆盖），也不进业务层
         verifyNoInteractions(inboundHandler);
+    }
+
+    // ------------------------------------------- EasyBot 多机器人：bot_id 是 target 首段
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void botIdFromEvent_isUsedInReplyTarget() {
+        // 0.0.44+ 事件带 bot_id（如 qq_orzmc），配置用 bot id → 回复必须回到该 bot，不能写死平台名
+        config.set("platforms.qq.admin_group", "qq_orzmc:admin-chat");
+        config.set("platforms.qq.player_group", "qq_orzmc:player-chat");
+        config.set("platforms.qq.admin_dm", "qq_orzmc:admin-dm");
+        initParser();
+
+        ArgumentCaptor<Consumer<MessageEnvelope>> sinkCaptor = ArgumentCaptor.forClass(Consumer.class);
+        parser.process(eventWithBot("bot_id", "qq_orzmc", "qq", "player-chat", "$h"));
+        verify(inboundHandler).handleMessage(eq("$h"), eq(true), any(), sinkCaptor.capture());
+
+        sinkCaptor.getValue().accept(MessageEnvelope.publicMessage("第一行"));
+
+        verify(httpSender, times(1)).sendMessage(any(), eq("qq_orzmc:player-chat"), eq("第一行"));
+    }
+
+    @Test
+    void legacyPlatformPrefixedConfig_matchesBotIdEvent() {
+        // 升级到多机器人网关后配置还没来得及改（仍写 qq:xxx）→ 不应丢消息
+        parser.process(eventWithBot("bot_id", "qq_orzmc", "qq", "player-chat", "$h"));
+
+        verify(inboundHandler).handleMessage(eq("$h"), eq(true), any(), any());
+        verify(throttledLogger, never()).warning(eq("easybot-inbound-target"), anyString());
+    }
+
+    @Test
+    void botIdCamelCaseAlias_isAccepted() {
+        parser.process(eventWithBot("botId", "qq_orzmc", "qq", "player-chat", "$h"));
+
+        verify(inboundHandler).handleMessage(eq("$h"), eq(true), any(), any());
+    }
+
+    @Test
+    void illegalBotId_fallsBackToPlatformWithWarning() {
+        parser.process(eventWithBot("bot_id", "qq:evil", "qq", "player-chat", "$h"));
+
+        // 非法 id 不拼进 target（否则网关必定 400），回退平台名后仍按配置放行
+        verify(throttledLogger).warning(eq("easybot-inbound-routing-id"), anyString());
+        verify(inboundHandler).handleMessage(eq("$h"), eq(true), any(), any());
+    }
+
+    @Test
+    void otherBotIdSameChat_isRejected() {
+        // 同一 chatId 但来自另一个 bot 实例 = 不同会话，不得串用配置
+        config.set("platforms.qq.player_group", "qq_orzmc:player-chat");
+        initParser();
+
+        parser.process(eventWithBot("bot_id", "qq_other", "qq", "player-chat", "$h"));
+
+        verify(inboundHandler, never()).handleMessage(any(), anyBoolean(), any(), any());
+        verify(throttledLogger).warning(eq("easybot-inbound-target"), anyString());
     }
 }

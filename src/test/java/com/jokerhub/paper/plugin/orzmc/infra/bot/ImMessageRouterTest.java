@@ -93,4 +93,43 @@ class ImMessageRouterTest {
         assertFalse(ImMessageRouter.isInboundAllowed(conv(false, "qq:admin", "", ""), "qq:admin"));
         assertFalse(ImMessageRouter.isInboundAllowed(null, "qq:admin"));
     }
+
+    // ------------------------------------------------- EasyBot 多机器人（bot id 首段）
+
+    @Test
+    void isInboundAllowed_acceptsEventBotIdWhenConfiguredBotIdMatches() {
+        // 配置写 bot id，事件首段也是同一个 bot id → 放行（推荐形态）
+        ImConversation all = conv(true, "qq_orzmc:A57A", "", "qq_orzmc:6BF1");
+
+        assertTrue(ImMessageRouter.isInboundAllowed(all, "qq_orzmc:A57A", "qq"));
+        assertTrue(ImMessageRouter.isInboundAllowed(all, "qq_orzmc:6BF1", "qq"));
+        assertFalse(ImMessageRouter.isInboundAllowed(all, "qq_other:A57A", "qq"));
+    }
+
+    @Test
+    void isInboundAllowed_legacyPlatformPrefixConfigStillMatchesBotIdEvent() {
+        // 旧配置写平台名（网关对「平台名首段」按唯一实例自动解析）→ 同样放行
+        ImConversation all = conv(true, "qq:A57A", "", "");
+
+        assertTrue(ImMessageRouter.isInboundAllowed(all, "qq_orzmc:A57A", "qq"));
+        // chatId 必须逐字节相同：不允许拿另一个会话蒙过
+        assertFalse(ImMessageRouter.isInboundAllowed(all, "qq_orzmc:OTHER", "qq"));
+    }
+
+    @Test
+    void isInboundAllowed_chatIdIsCaseSensitiveButRoutingIdIsNot() {
+        ImConversation all = conv(true, "qq_orzmc:AbCd", "", "");
+
+        assertTrue(ImMessageRouter.isInboundAllowed(all, "QQ_ORZMC:AbCd", "qq"));
+        assertFalse(ImMessageRouter.isInboundAllowed(all, "qq_orzmc:abcd", "qq"));
+    }
+
+    @Test
+    void isInboundAllowed_withoutPlatform_fallsBackToExactMatchOnly() {
+        // builtin 路径（无平台参数）：不做「平台名 ↔ bot id」等价，避免跨启用面
+        ImConversation all = conv(true, "qq:A57A", "", "");
+
+        assertTrue(ImMessageRouter.isInboundAllowed(all, "qq:A57A"));
+        assertFalse(ImMessageRouter.isInboundAllowed(all, "qq_orzmc:A57A"));
+    }
 }

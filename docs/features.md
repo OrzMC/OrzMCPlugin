@@ -72,7 +72,7 @@
 - **EasyBot 网关（默认，`backend: easybot`）**：外部网关服务统一接入 QQ、Telegram、Discord、飞书和微信；
   EasyBot 使用 WebSocket 向插件推送入站消息，插件通过 HTTP API 发送回复和服务器通知（手册 [`docs/manuals/bot-easybot.md`](manuals/bot-easybot.md)）；
 - **内置直连（`backend: builtin`，QQ / 飞书 / Telegram / Discord 已落地）**：插件直连各平台官方 API（QQ/Discord WS 网关 + REST，飞书长连接 WS，Telegram 长轮询），不再依赖外部网关进程；
-  业务层命令/通知语义与 EasyBot 通道完全一致。⚠️ 会话值体系不同：EasyBot 通道用后台分配的「会话 key」（如 `qq:conv_xxx`，见 §2.5），builtin 通道用**平台原生会话标识**（QQ 为 `group:<OpenID>` / `user:<OpenID>`，飞书为 `group:<chat_id>` / `user:<chat_id>`，Telegram 为 `group:<chat_id>` / `user:<chat_id>`，Discord 为 `group:<channel_id>` / `user:<user_id>`；接入手册见 §2.5 索引）——切 backend 后需按新通道重新绑定会话。
+  业务层命令/通知语义与 EasyBot 通道完全一致。⚠️ 会话值体系不同：EasyBot 通道用后台 Target（`<bot_id>:<chatId>`，如 `qq_orzmc:A57A…`；单实例且 bot id == 平台名时 `qq:<chatId>` 亦可，见 §2.5），builtin 通道用**平台原生会话标识**（QQ 为 `group:<OpenID>` / `user:<OpenID>`，飞书为 `group:<chat_id>` / `user:<chat_id>`，Telegram 为 `group:<chat_id>` / `user:<chat_id>`，Discord 为 `group:<channel_id>` / `user:<user_id>`；接入手册见 §2.5 索引）——切 backend 后需按新通道重新绑定会话。
 
 > 两通道的**全量差异、优缺点与实例多开能力**（多平台并行 / 同平台多 bot / 多台服务器共用机器人）见
 > [双通道选型对比](manuals/channel-comparison.md)。
