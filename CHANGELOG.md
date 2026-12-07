@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.32] - 2026-12-07
+
+> **升级须知（1.0.32）**
+> - **EasyBot 升级到多机器人版本（0.0.44+）的服务器请对一下配置**：EasyBot 把 bot 实例提升为路由身份，
+>   `target` 首段从「平台名」变成 **bot 实例 id**（`bots.yaml` / 后台「Bots」页的 `id`，如 `qq_orzmc`）。
+>   - `easybot.yml` 的 `admin_group` / `player_group` / `admin_dm` 推荐写成 `<bot_id>:<chatId>`
+>     （从后台会话/Target 列表直接复制）；
+>   - 同平台**只有一个** bot 时，旧写法 `qq:<chatId>` 仍可用（网关会自动解析到唯一实例），**不必**改；
+>   - 同平台有**多个** bot 时必须写 bot id，否则下行会 `400`（插件日志：`EasyBot 批量发送失败 … status=400`）。
+>   `platforms.<平台>` 的段名仍是平台名，不用动。
+> - **`http_request_timeout_seconds` 不再能把超时压到网关窗口以下**：生效值不短于单发 15s / 批量 30s
+>   （EasyBot 服务端调平台的最长等待）。配得更小只会制造「群已收到消息但日志报 409 失败」，无需手动调。
+> - 无需迁移配置文件（`config-version` 不变），无数据库/世界格式变更。
 
 ### 🐛 修复
 - **EasyBot 多机器人（0.0.44+）下群消息回复／`$` 指令全部失效**：EasyBot 把 bot 实例提升为路由身份后，
