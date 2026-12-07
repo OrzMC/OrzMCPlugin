@@ -18,6 +18,9 @@ name: Dependabot Auto Merge
 #   4. 必需检查全绿（`mergeStateStatus=CLEAN`；非 strict 规则下 `BEHIND` 也可合并 ——
 #      main/develop 的 ruleset 均 `strict_required_status_checks_policy=false`）。
 # 不满足 1/2 时**静默退出**（不评论，避免给每人 PR 留噪音）；属于 1/2 但被门禁卡住时留言说明。
+# 合并必须带 `--delete-branch`：仓库其它 PR 靠 GitHub「合并后自动删 head 分支」收尾，但 dependabot 分支
+# 不会被那条设置删掉——2026-12-07 实测 #648 自动合并后 `dependabot/gradle/gradle-minor-patch-*` 残留在远端
+# （远端只剩 develop/main 之外的一条孤儿分支，需人工清）。删分支失败不应回滚合并，故单独兜底。
 # 关闭方式：删掉本文件，PR 回归全人工。
 on:
   workflow_run:
@@ -112,5 +115,17 @@ jobs:
           [[ "${head_now}" == "${head}" ]] || stuck "等待期间 PR 有新的提交（等下一轮 CI 再合）"
 
           echo "合并 PR #${pr}：${title}"
-          gh pr merge "${pr}" --repo "${REPO}" --squash
-          echo "已合并 PR #${pr}"
+          # `--delete-branch`：顺手删掉 dependabot 的 head 分支（否则每次都留一条孤儿远端分支）。
+          # 删分支是收尾动作，失败不该让「已合并」变成失败——先记警告，再回看合并结果。
+          if ! merge_out="$(gh pr merge "${pr}" --repo "${REPO}" --squash --delete-branch 2>&1)"; then
+            echo "${merge_out}"
+            echo "::warning::PR #${pr} 合并/删分支命令返回非零，核对合并结果"
+          else
+            echo "${merge_out}"
+          fi
+          state="$(gh pr view "${pr}" --repo "${REPO}" --json state --jq '.state')"
+          if [[ "${state}" != "MERGED" ]]; then
+            echo "::error::PR #${pr} 未合并（state=${state}），需人工处理"
+            exit 1
+          fi
+          echo "已合并 PR #${pr}；head 分支已删除（存在则）"

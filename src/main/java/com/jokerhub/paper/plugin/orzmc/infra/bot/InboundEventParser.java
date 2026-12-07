@@ -20,8 +20,11 @@ import java.util.function.Consumer;
  * EasyBot 入站事件解析器（从 OrzEasyBot 抽离）。
  *
  * <p>解析 WebSocket 入站 JSON：区分系统帧（auth_ok / auth_failed / lagged / ping）与业务事件帧
- * （{@code message.inbound}），做大小/速率/平台/会话白名单校验，提取 {@code platform}/{@code text}/
- * {@code sender.role}/{@code chat_id} 后经 {@link BotInboundDispatcher} 分派到业务层。</p>
+ * （{@code message.inbound}），做大小/速率/平台/会话白名单校验，提取 {@code platform}/{@code bot_id}/
+ * {@code text}/{@code sender.role}/{@code chat_id} 后经 {@link BotInboundDispatcher} 分派到业务层。</p>
+ *
+ * <p>回复目标 {@code <routingId>:<chatId>} 中的 {@code routingId} 取事件的 {@code bot_id}（EasyBot 不传时为平台名）——
+ * 多机器人下 target 首段是 bot 实例 id 而不是平台名，写死平台名会让回复/命令全部失效（见 docs/manuals/bot-easybot.md）。</p>
  *
  * <p>与 WebSocket 的连接状态耦合点仅两处：认证失败触发 {@link WebSocketLifecycle#shutdown()}、ping 帧
  * 经 {@link WebSocketLifecycle#currentClient()} 回 pong。</p>
@@ -175,13 +178,17 @@ final class InboundEventParser {
                 return;
             }
 
+            // bot_id: 接收该消息的 EasyBot bot 实例 id（0.0.44+ 多机器人路由身份，target 首段，RFC-0002）。
+            // 旧网关没有该字段 → 回退平台名（单实例下 bot id == 平台名，行为不变）。
+            String routingId = routingId(data, platform);
+
             // chat_id: 来源会话标识
             String chatIdValue = stringValue(data, "chat_id");
             String chatId = chatIdValue == null ? "" : chatIdValue;
             if (chatId.isEmpty() || chatId.length() > MAX_INBOUND_TARGET_CHARS) {
                 return;
             }
-            String replyTarget = normalizeTarget(platform, chatId);
+            String replyTarget = normalizeTarget(routingId, chatId);
             if (!isInboundTargetAllowed(cfg, platform, replyTarget)) {
                 throttledLogger.warning(
                         "easybot-inbound-target",
@@ -239,18 +246,44 @@ final class InboundEventParser {
 
     private boolean isInboundTargetAllowed(EasyBotConfig cfg, String platform, String target) {
         EasyBotConfig.PlatformEntry entry = cfg.platforms().get(platform);
-        // 内联判定已抽为 ImMessageRouter 共享（EasyBot/Builtin 双 driver 同一语义，方案 §6）
-        return entry != null && ImMessageRouter.isInboundAllowed(toConversation(entry), target);
+        // 共享判定（EasyBot/Builtin 双 driver 同一语义）；EasyBot 侧额外传入平台名，
+        // 让「配置写平台名 / 事件写 bot id」两种等价写法都能对上（RFC-0002 多机器人）。
+        return entry != null && ImMessageRouter.isInboundAllowed(toConversation(entry), target, platform);
     }
 
     private static ImConversation toConversation(EasyBotConfig.PlatformEntry entry) {
         return new ImConversation(entry.enabled(), entry.adminGroup(), entry.playerGroup(), entry.adminDm());
     }
 
-    private static String normalizeTarget(String platform, String chatId) {
-        chatId = chatId.trim();
-        String prefix = platform + ":";
-        return chatId.startsWith(prefix) ? chatId : prefix + chatId;
+    /**
+     * 解析事件的 bot 实例 id（EasyBot 多机器人路由身份，即 target 首段）。
+     *
+     * <p>字段名以网关输出为准：多机器人版是 {@code bot_id}（{@code InboundMessage.bot_id}），
+     * 部分聚合层会写 {@code botId}，两种都认。缺失或非法（不满足 {@code [A-Za-z0-9_-]{1,32}}）
+     * 时回退平台名——既兼容老网关，也避免拼出网关必然 400 的 target。</p>
+     */
+    private String routingId(JsonObject data, String platform) {
+        String raw = stringValue(data, "bot_id");
+        if (raw == null || raw.isBlank()) {
+            raw = stringValue(data, "botId");
+        }
+        if (raw == null || raw.isBlank()) {
+            return platform;
+        }
+        String id = raw.trim();
+        if (!EasyBotConfig.isValidRoutingId(id)) {
+            // 不回显原值：可能含控制字符/超长垃圾（日志注入面）
+            throttledLogger.warning(
+                    "easybot-inbound-routing-id", "EasyBot 事件的 bot_id 非法（长度 " + id.length() + "），已回退平台名 " + platform);
+            return platform;
+        }
+        return id;
+    }
+
+    private static String normalizeTarget(String routingId, String chatId) {
+        String chat = chatId.trim();
+        String prefix = routingId + ":";
+        return chat.startsWith(prefix) ? chat : prefix + chat;
     }
 
     private boolean allowInboundEvent() {

@@ -1116,9 +1116,51 @@ class ConfigHealthCheckTest {
 
         assertTrue(issues.contains("格式: easybot.api_server 需为有效的 http/https URL"));
         assertTrue(issues.contains("格式: easybot.ws_server 需为有效的 ws/wss URL"));
-        assertTrue(issues.contains("格式: easybot.platforms.qq.admin_group 平台前缀应为 'qq:'"));
-        assertTrue(issues.contains("格式: easybot.platforms.qq.player_group 需为 'qq:chatId' 格式"));
-        assertTrue(issues.contains("格式: easybot.platforms.qq.admin_dm 需为 'qq:chatId' 格式"));
+        assertTrue(
+                issues.contains(
+                        "格式: easybot.platforms.qq.admin_group 首段 'discord' 是其它平台名；EasyBot 的 target 首段应为 bot 实例 id（如 'qq' 或 '<平台>_<名称>'）"));
+        assertTrue(issues.contains(
+                "格式: easybot.platforms.qq.player_group 需为 '<bot_id>:<chatId>' 格式（首段是 EasyBot bot 实例 id）"));
+        assertTrue(
+                issues.contains("格式: easybot.platforms.qq.admin_dm 需为 '<bot_id>:<chatId>' 格式（首段是 EasyBot bot 实例 id）"));
+    }
+
+    @Test
+    void easyBotBotIdPrefixedTargets_areAccepted() {
+        // EasyBot 0.0.44+ 多机器人：target 首段是 bot 实例 id（不再等于平台名），不得报格式问题
+        addFullValidConfig_whitelist();
+        addFullValidConfig_maintenance();
+        addFullValidConfig_tnt();
+        addFullValidConfig_geoip();
+        addFullValidConfig_commandPolicies();
+        easybot.set("platforms.qq.enabled", true);
+        easybot.set("platforms.qq.admin_group", "qq-orzmc:group:ABCDEF0123456789");
+        easybot.set("platforms.qq.player_group", "qq_orzmc:group:ABCDEF0123456789");
+        easybot.set("platforms.qq.admin_dm", "qq_orzmc:user:0123456789ABCDEF");
+        easybot.set("api_server", "http://localhost:8080");
+        easybot.set("ws_server", "ws://localhost:8080");
+        easybot.set("api_key", "secret");
+
+        List<String> issues = runValidate();
+
+        assertTrue(
+                issues.stream().noneMatch(issue -> issue.startsWith("格式: easybot.platforms.qq")),
+                () -> "bot id 前缀的 target 不应报格式问题，实际: " + issues);
+    }
+
+    @Test
+    void easyBotTargetRoutingIdTooLong_isReported() {
+        addFullValidConfig_whitelist();
+        addFullValidConfig_maintenance();
+        addFullValidConfig_tnt();
+        addFullValidConfig_geoip();
+        addFullValidConfig_commandPolicies();
+        easybot.set("platforms.qq.enabled", true);
+        easybot.set("platforms.qq.admin_group", "a".repeat(33) + ":chat");
+
+        List<String> issues = runValidate();
+
+        assertTrue(issues.contains("格式: easybot.platforms.qq.admin_group 首段不是合法的 bot id（仅字母/数字/下划线/短横，≤32 字符）"));
     }
 
     @Test

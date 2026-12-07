@@ -198,4 +198,31 @@ class HttpSenderBranchTest {
 
         assertEquals("first-error", health.getRaw("easybot").lastError, "同批次保留首个错误（不来回跳）");
     }
+
+    // ------------------------------------------- 网关窗口 / 409（幂等：不确定不是失败）
+
+    @Test
+    void classify_separatesSuccessIndeterminateAndFailure() {
+        assertTrue(HttpSender.classify(200) == HttpSender.SendOutcome.SUCCESS);
+        assertTrue(HttpSender.classify(204) == HttpSender.SendOutcome.SUCCESS);
+        // 409：同一 Idempotency-Key 的请求还在网关处理中（超时重试常见）——结果不确定，不是失败
+        assertTrue(HttpSender.classify(409) == HttpSender.SendOutcome.INDETERMINATE);
+        assertTrue(HttpSender.classify(400) == HttpSender.SendOutcome.FAILURE);
+        assertTrue(HttpSender.classify(403) == HttpSender.SendOutcome.FAILURE);
+        assertTrue(HttpSender.classify(500) == HttpSender.SendOutcome.FAILURE);
+    }
+
+    @Test
+    void effectiveRequestTimeout_neverBelowGatewayWindow() {
+        java.time.Duration single = java.time.Duration.ofSeconds(15);
+        java.time.Duration batch = java.time.Duration.ofSeconds(30);
+
+        // 配置比网关窗口小 → 抬到窗口（更小只会制造「已送达却报失败」+ 409 重试）
+        assertEquals(batch, HttpSender.effectiveRequestTimeout(3, batch));
+        assertEquals(single, HttpSender.effectiveRequestTimeout(3, single));
+        assertEquals(single, HttpSender.effectiveRequestTimeout(0, single));
+        // 配置比窗口大 → 尊重配置
+        assertEquals(java.time.Duration.ofSeconds(45), HttpSender.effectiveRequestTimeout(45, batch));
+        assertEquals(batch, HttpSender.effectiveRequestTimeout(30, batch));
+    }
 }

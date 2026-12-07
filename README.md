@@ -73,7 +73,7 @@ All OrzMC bot features connect through the external EasyBot IM gateway.
 1. Deploy the EasyBot gateway service
 2. Fill in the EasyBot connection address in the plugin's `easybot.yml`
 3. Obtain the `api_key` by creating a **customer-service API Key** in the EasyBot console
-4. Target values such as `admin_group` are not native platform IDs — get the **session key** from the EasyBot console's **Session Management** (e.g. `qq:conv_xxxxxxxx`)
+4. Target values such as `admin_group` are NOT native platform IDs — they are `<bot_id>:<chatId>` targets taken from the EasyBot console (bot instance id from the **Bots** page, e.g. `qq_orzmc:A57A920F...`; the legacy `qq:<chatId>` form only works when the bot id equals the platform name)
 
 > Detailed routing rules: [EasyBot configuration guide](docs/features.md#25-easybot-网关配置指南)
 

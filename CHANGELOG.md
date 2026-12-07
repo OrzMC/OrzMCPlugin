@@ -1,6 +1,34 @@
 # Changelog
 
-## [Unreleased]
+## [1.0.32] - 2026-12-07
+
+> **升级须知（1.0.32）**
+> - **EasyBot 升级到多机器人版本（0.0.44+）的服务器请对一下配置**：EasyBot 把 bot 实例提升为路由身份，
+>   `target` 首段从「平台名」变成 **bot 实例 id**（`bots.yaml` / 后台「Bots」页的 `id`，如 `qq_orzmc`）。
+>   - `easybot.yml` 的 `admin_group` / `player_group` / `admin_dm` 推荐写成 `<bot_id>:<chatId>`
+>     （从后台会话/Target 列表直接复制）；
+>   - 同平台**只有一个** bot 时，旧写法 `qq:<chatId>` 仍可用（网关会自动解析到唯一实例），**不必**改；
+>   - 同平台有**多个** bot 时必须写 bot id，否则下行会 `400`（插件日志：`EasyBot 批量发送失败 … status=400`）。
+>   `platforms.<平台>` 的段名仍是平台名，不用动。
+> - **`http_request_timeout_seconds` 不再能把超时压到网关窗口以下**：生效值不短于单发 15s / 批量 30s
+>   （EasyBot 服务端调平台的最长等待）。配得更小只会制造「群已收到消息但日志报 409 失败」，无需手动调。
+> - 无需迁移配置文件（`config-version` 不变），无数据库/世界格式变更。
+
+### 🐛 修复
+- **EasyBot 多机器人（0.0.44+）下群消息回复／`$` 指令全部失效**：EasyBot 把 bot 实例提升为路由身份后，
+  target 首段从「平台名」变成 **bot 实例 id**（如 `qq_orzmc`），而插件仍用事件的 `platform` 拼回复目标 →
+  - 入站门槛把合法消息当陌生会话丢弃：`EasyBot 忽略未授权会话消息: platform=qq, target=qq:A57A…`
+    （配置里写的是 `qq_orzmc:A57A…`），群里发 `$h` 完全没回应；
+  - 即使放行，回复也会发到 `qq:<chat>`，同平台多个 bot 时网关返回 400（`target 首段必须是 bot id`）。
+  现在回复目标改为 `事件 bot_id:chat_id`（老网关无 `bot_id` 时回退平台名，单实例行为不变），入站门槛同时认
+  「配置写平台名 / 事件写 bot id」两种等价写法（chatId 仍逐字节比对，另一个 bot id 一律拒绝）。
+  配置健康检查也不再要求 target 首段必须是平台名（改为校验 bot id 形态 + 提示「首段写成了其它平台名」）。
+  手册与示例配置同步改为 `<bot_id>:<chatId>`；排查记录见 `docs/dev/easybot-multi-bot-target.md`。
+- **网关慢于客户端超时时的「假失败」**：`EasyBot 批量发送失败, targets=2, status=409`，但群里已经收到消息。
+  EasyBot 服务端调消息平台最长等单发 15s / 批量 30s，而插件默认 `http_request_timeout_seconds: 3`
+  （看门狗 4s）—— 服务端还在处理就判超时 → 用同一 `Idempotency-Key` 重试 → 网关回 409（同一请求进行中）。
+  现在：① 生效请求超时不短于网关窗口（单发 15s / 批量 30s，配置更小只会制造假失败）；
+  ② 409 归类为「结果不确定」而非失败——只记一条节流 WARN、不清零健康状态（投递以网关记录为准）。
 
 ## [1.0.31] - 2026-12-02
 

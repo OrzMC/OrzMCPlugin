@@ -236,17 +236,25 @@ class ConfigHealthCheckBranchTest {
         easybot.set("platforms.qq.admin_group", "qqadmin");
         assertIssue(runValidate(), "admin_group");
 
-        // 平台前缀错误：提示应为 qq:
+        // 首段写成了其它平台名：提示应为 bot 实例 id
         easybot.set("platforms.qq.admin_group", "discord:admin-chat");
-        assertIssue(runValidate(), "平台前缀应为 'qq:'");
+        assertIssue(runValidate(), "是其它平台名");
 
-        // 前缀对但缺 chatId
+        // 首段对但缺 chatId
         easybot.set("platforms.qq.admin_group", "qq:");
         assertIssue(runValidate(), "admin_group");
 
-        // 合法值不再报
+        // 合法值（平台名当 bot id，单实例默认）不再报
         easybot.set("platforms.qq.admin_group", "qq:admin-chat");
         assertNoIssue(runValidate(), "admin_group");
+
+        // 合法值（多机器人：首段是 bot 实例 id）同样不再报
+        easybot.set("platforms.qq.admin_group", "qq_orzmc:A57A920F20FC85C8");
+        assertNoIssue(runValidate(), "admin_group");
+
+        // bot id 字符集非法（冒号以外的分隔符 / 空白）
+        easybot.set("platforms.qq.admin_group", "qq orzmc:chat");
+        assertIssue(runValidate(), "首段不是合法的 bot id");
     }
 
     @Test
