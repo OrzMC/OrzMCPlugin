@@ -83,15 +83,15 @@ configurations.getByName("integrationTestRuntimeOnly").extendsFrom(
 )
 
 dependencies {
-    add("integrationTestImplementation", "org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.130.0")
+    add("integrationTestImplementation", "org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.134.1")
 }
 
 // 项目编译时插件添加
 plugins {
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     id("com.gradleup.shadow") version "9.6.1"
     // 工程内直接调试服务端插件：https://docs.papermc.io/paper/dev/debugging#using-direct-debugging
-    id("xyz.jpenilla.run-paper") version "3.1.0"
+    id("xyz.jpenilla.run-paper") version "3.2.0"
     // 自动发布版本配置文档：https://docs.papermc.io/misc/hangar-publishing/
     id("io.papermc.hangar-publish-plugin") version "0.1.4"
     // Modrinth 自动发布：https://github.com/modrinth/minotaur
@@ -1605,7 +1605,7 @@ val pitestRuntime: Configuration = configurations.maybeCreate("pitestRuntime").a
     isCanBeConsumed = false
     isCanBeResolved = true
 }
-val pitestEngineVersion = "1.30.2"
+val pitestEngineVersion = "1.31.0"
 dependencies {
     add("pitestRuntime", "org.pitest:pitest:$pitestEngineVersion")
     add("pitestRuntime", "org.pitest:pitest-entry:$pitestEngineVersion")
